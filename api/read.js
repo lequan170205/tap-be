@@ -2,17 +2,29 @@
 // The page finds the noteheads itself and sends two pictures of the system
 // (plain, and with numbered circles on the noteheads) plus its instructions.
 // This function checks that the visitor is signed in and has calls left today,
-// then forwards the request to the Claude API with the server's key.
+// then forwards the request to Claude: with the server's Claude API key, or through
+// Vercel AI Gateway when there is none (see lib/env.js).
 import Anthropic from '@anthropic-ai/sdk';
-import { SUPABASE_URL, SUPABASE_KEY, AI_READY, ALLOW_NO_AUTH, MODEL, EFFORT, send, readJson } from '../lib/env.js';
+import {
+  SUPABASE_URL, SUPABASE_KEY, AI_READY, DIRECT_AI, GATEWAY_URL, GATEWAY_KEY,
+  ALLOW_NO_AUTH, MODEL, EFFORT, send, readJson,
+} from '../lib/env.js';
 
-const client = AI_READY ? new Anthropic() : null;
+const directClient = DIRECT_AI ? new Anthropic() : null;
+
+// Vercel passes each request a fresh OIDC token and renews it within the hour,
+// so a gateway client is made for every request.
+function clientFor(req) {
+  if (directClient) return directClient;
+  const token = GATEWAY_KEY || req.headers['x-vercel-oidc-token'] || process.env.VERCEL_OIDC_TOKEN;
+  return AI_READY && token ? new Anthropic({ apiKey: token, baseURL: GATEWAY_URL }) : null;
+}
 
 const SYSTEM = 'You read printed choir sheet music from images for a singing practice app. Follow the user\'s format exactly and reply with JSON only.';
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const ASSISTANT_BLOCKS = new Set(['thinking', 'redacted_thinking', 'text']);
-// Server-side refusal fallback is offered on these models.
-const FALLBACKS_OK = /^claude-(opus-5|sonnet-5-5|fable-5|mythos-5)/.test(MODEL);
+// Server-side refusal fallback is offered on these models, on the Claude API itself.
+const FALLBACKS_OK = DIRECT_AI && /^claude-(opus-5|sonnet-5-5|fable-5|mythos-5)/.test(MODEL);
 
 class BadInput extends Error {}
 
@@ -56,7 +68,8 @@ async function takeCall(token) {
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return send(res, 405, { error: 'POST only' });
-  if (!client) return send(res, 503, { code: 'no_ai', error: 'Máy chủ chưa có khoá Claude API (ANTHROPIC_API_KEY).' });
+  const client = clientFor(req);
+  if (!client) return send(res, 503, { code: 'no_ai', error: 'Máy chủ chưa nối được với Claude (chưa có ANTHROPIC_API_KEY hay Vercel AI Gateway).' });
 
   let messages;
   try { messages = buildMessages(await readJson(req)); }
@@ -75,25 +88,32 @@ export default async function handler(req, res) {
   }
 
   try {
-    const stream = client.beta.messages.stream({
+    const params = {
       model: MODEL,
       max_tokens: 64000,
       thinking: { type: 'adaptive' },
       output_config: { effort: EFFORT },
       system: SYSTEM,
       messages,
-      ...(FALLBACKS_OK ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' } : {}),
-    });
+    };
+    const stream = FALLBACKS_OK
+      ? client.beta.messages.stream({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' })
+      : client.messages.stream(params);
     const msg = await stream.finalMessage();
     if (msg.stop_reason === 'refusal') return send(res, 502, { code: 'refused', error: 'AI từ chối đọc hệ khuông này.' });
     const text = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
     // Hand back the whole answer (with its thinking) so a follow-up correction can include it.
-    const plain = msg.content.every((b) => ASSISTANT_BLOCKS.has(b.type));
+    // Not through the gateway: it may send the follow-up to another provider (Bedrock,
+    // Vertex), which would not accept these thinking blocks. The text alone is sent back then.
+    const plain = DIRECT_AI && msg.content.every((b) => ASSISTANT_BLOCKS.has(b.type));
     return send(res, 200, { text, content: plain ? msg.content : null, stop: msg.stop_reason });
   } catch (e) {
     console.error(e);
     if (e instanceof Anthropic.RateLimitError) return send(res, 429, { code: 'busy', error: 'AI đang quá tải. Hãy thử lại sau ít phút.' });
-    if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) return send(res, 500, { code: 'server_key', error: 'Khoá Claude API của máy chủ không dùng được.' });
+    if (e instanceof Anthropic.APIError && e.status === 402) return send(res, 503, { code: 'no_ai', error: 'Đã hết tín dụng AI trên Vercel AI Gateway. Chủ trang cần nạp thêm hoặc chờ lượt miễn phí tháng sau.' });
+    if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) {
+      return send(res, 500, { code: 'server_key', error: DIRECT_AI ? 'Khoá Claude API của máy chủ không dùng được.' : 'Máy chủ không đăng nhập được Vercel AI Gateway.' });
+    }
     if (e instanceof Anthropic.BadRequestError) return send(res, 400, { code: 'bad_request', error: 'Yêu cầu gửi AI không hợp lệ: ' + e.message });
     if (e instanceof Anthropic.APIError) return send(res, 502, { code: 'api', error: `Lỗi từ Claude API (${e.status ?? 'mạng'}).` });
     return send(res, 500, { code: 'server', error: 'Lỗi máy chủ.' });

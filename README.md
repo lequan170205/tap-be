@@ -15,7 +15,7 @@ Bài đã đọc xong có thể đăng lên **thư viện chung** để mọi ng
 
 ```
 public/        trang web (HTML, JS, bài mẫu)
-api/read.js    gọi Claude API để đọc một hệ khuông (cần ANTHROPIC_API_KEY)
+api/read.js    gọi Claude để đọc một hệ khuông (khoá Claude API, hoặc Vercel AI Gateway)
 api/config.js  cho trang biết địa chỉ Supabase
 lib/env.js     đọc biến môi trường
 supabase/setup.sql  tạo bảng, kho ảnh, quyền truy cập, giới hạn lượt AI
@@ -30,10 +30,16 @@ supabase/setup.sql  tạo bảng, kho ảnh, quyền truy cập, giới hạn l�
 3. Vào **Authentication → Sign In / Providers**, bật **Allow anonymous sign-ins**.
 4. Vào **Project Settings → API Keys**, chép **Project URL** và **publishable key** (hoặc anon key).
 
-### 2. Khoá Claude API (đọc bản nhạc)
+### 2. Claude (đọc bản nhạc)
 
-Tạo khoá ở [console.anthropic.com](https://console.anthropic.com) → **API Keys**.
-Mỗi lần đọc bản nhạc sẽ tính phí vào tài khoản này (xem phần Chi phí).
+Có hai cách, chọn một:
+
+- **Không cần khoá (mặc định trên Vercel):** trang gọi Claude qua **Vercel AI Gateway**,
+  tự đăng nhập bằng token OIDC của dự án. Tiền tính vào tín dụng AI Gateway của nhóm Vercel
+  (xem ở **AI Gateway** trong dashboard Vercel). Hết tín dụng thì trang báo và tạm ngừng đọc.
+- **Khoá Claude API riêng:** tạo khoá ở [console.anthropic.com](https://console.anthropic.com)
+  → **API Keys**, rồi thêm biến `ANTHROPIC_API_KEY` ở bước 3. Có biến này thì trang gọi thẳng
+  Claude API và tính phí vào tài khoản Anthropic, không qua AI Gateway nữa.
 
 ### 3. Vercel
 
@@ -45,17 +51,19 @@ Mỗi lần đọc bản nhạc sẽ tính phí vào tài khoản này (xem ph�
    |---|---|
    | `SUPABASE_URL` | Project URL của Supabase |
    | `SUPABASE_PUBLISHABLE_KEY` | publishable key (hoặc đặt tên `SUPABASE_ANON_KEY` cho anon key) |
-   | `ANTHROPIC_API_KEY` | khoá Claude API |
+   | `ANTHROPIC_API_KEY` | khoá Claude API (bỏ trống để dùng Vercel AI Gateway) |
 
 4. Bấm **Deploy**. Từ đó mỗi lần đẩy code lên GitHub, Vercel tự cập nhật trang.
 
-Tuỳ chọn: `TAPBE_AI_MODEL` (mặc định `claude-opus-5-5`) và `TAPBE_AI_EFFORT`
-(mặc định `high`; đặt `medium` để rẻ hơn, có thể kém chính xác hơn).
+Tuỳ chọn: `TAPBE_AI_MODEL` (mặc định `claude-opus-5-5`, qua AI Gateway là `anthropic/claude-opus-5.5`),
+`TAPBE_AI_EFFORT` (mặc định `high`; đặt `medium` để rẻ hơn, có thể kém chính xác hơn)
+và `TAPBE_AI_GATEWAY=0` để tắt AI Gateway.
 
 ## Chi phí và giới hạn
 
 - Mỗi hệ khuông (một hàng nhạc) cần 1 đến 3 lần gọi AI. Một trang nhạc thường có 4 đến 6 hệ khuông.
-- Hãy xem số tiền thật ở trang **Usage** của Claude Console sau vài bài đầu, rồi chỉnh giới hạn.
+- Hãy xem số tiền thật sau vài bài đầu (trang **AI Gateway** của Vercel, hoặc **Usage** của Claude Console
+  nếu dùng khoá riêng), rồi chỉnh giới hạn.
 - Giới hạn nằm trong hàm `take_ai_call()` của `supabase/setup.sql`:
   `per_person` (mỗi trình duyệt mỗi ngày, mặc định 60 lần) và `per_day` (cả trang mỗi ngày, mặc định 400 lần).
   Sửa số rồi chạy lại đoạn `create or replace function public.take_ai_call()` trong SQL Editor.
@@ -71,4 +79,5 @@ npm install
 npx vercel dev
 ```
 
-Cần một tệp `.env` có ba biến ở trên (không đưa tệp này lên GitHub).
+Cần một tệp `.env` có các biến ở trên (không đưa tệp này lên GitHub). Muốn dùng AI Gateway khi chạy
+trên máy thì chạy `npx vercel env pull` để lấy `VERCEL_OIDC_TOKEN`.
