@@ -1,0 +1,13 @@
+{
+  "name": "tap-be",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tập hát bè: tải bản nhạc lên, tự nhận diện nốt và phát từng bè.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.23.0"
+  }
+}
