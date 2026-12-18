@@ -110,7 +110,7 @@ export default async function handler(req, res) {
   } catch (e) {
     console.error(e);
     if (e instanceof Anthropic.RateLimitError) return send(res, 429, { code: 'busy', error: 'AI đang quá tải. Hãy thử lại sau ít phút.' });
-    if (e instanceof Anthropic.APIError && e.status === 402) return send(res, 503, { code: 'no_ai', error: 'Đã hết tín dụng AI trên Vercel AI Gateway. Chủ trang cần nạp thêm hoặc chờ lượt miễn phí tháng sau.' });
+    if (e instanceof Anthropic.APIError && e.status === 402) return send(res, 503, { code: 'no_ai', error: 'Đã hết tín dụng AI trên Vercel AI Gateway. Chủ trang cần nạp thêm tín dụng.' });
     if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) {
       return send(res, 500, { code: 'server_key', error: DIRECT_AI ? 'Khoá Claude API của máy chủ không dùng được.' : 'Máy chủ không đăng nhập được Vercel AI Gateway.' });
     }
