@@ -139,7 +139,24 @@ dialog::backdrop{background:rgba(20,10,15,.5)}
 .card p{margin:0;font-size:14px;color:var(--mute)}
 .card .dots{display:flex;gap:4px;margin-top:6px;flex-wrap:wrap}
 .card .dots span{font-size:12px;font-weight:600;border-radius:99px;padding:1px 8px;background:var(--bg);border:1px solid var(--line)}
-#libMore{margin-top:14px}
+#libMore,#bookMore{margin-top:14px}
+.bookhead{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.bookhead .note{margin:0}
+.bookchips{display:flex;flex-wrap:wrap;gap:6px;padding:2px 0 8px}
+@media(max-width:600px){.bookchips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;margin:0 -12px;padding:2px 12px 8px}}
+.bchip{flex:0 0 auto;min-height:36px;border:1px solid var(--line);border-radius:99px;padding:0 12px;background:var(--panel);color:inherit;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.bchip[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+.songlist{list-style:none;margin:4px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:8px}
+.songlist a{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:inherit;text-decoration:none;min-height:44px}
+.songlist a:hover,.songlist a:focus-visible{border-color:var(--accent)}
+.songlist .st{display:flex;gap:8px;align-items:baseline}
+.songlist .st b{font-size:16px;flex:1 1 auto}
+.songlist .pg{font-size:13px;color:var(--mute);white-space:nowrap}
+.songlist .sm2{font-size:14px;color:var(--mute)}
+.songlist .fl{font-size:14px;font-style:italic;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.songlist li.note{grid-column:1/-1}
+.songmeta{margin:0 0 10px;font-size:15px;color:var(--mute)}
+.page.extra img{display:block;width:100%;height:auto}
 body[data-view=library] main,body[data-view=library] footer,body[data-view=library] .songrow{display:none}
 body[data-view=library] #library{display:block}
 body[data-view=practice] #library{display:none}
@@ -208,9 +225,15 @@ body[data-view=practice] #library{display:none}
 <section id="library" aria-labelledby="libTitle" hidden>
   <div class="libhead">
     <h2 id="libTitle">Thư viện bài hát</h2>
-    <input type="search" id="libSearch" placeholder="Tìm tên bài…" aria-label="Tìm tên bài">
+    <input type="search" id="libSearch" placeholder="Tìm tên bài, câu hát, tác giả…" aria-label="Tìm tên bài, câu hát hoặc tác giả" enterkeyhint="search">
   </div>
-  <p class="note libintro">Bấm vào một bài để tập. Muốn thêm bài mới, bấm <b>Tải bản nhạc lên</b>, kiểm tra lại rồi bấm <b>Đăng lên thư viện</b> để mọi người cùng tập.</p>
+  <p class="note libintro">Gõ tên bài, một câu trong bài hoặc tên tác giả, có dấu hay không dấu đều được. Bấm vào bài để tập: nốt nhạc được đọc ngay trên máy bạn trong vài giây. Muốn thêm bài khác, bấm <b>Tải bản nhạc lên</b> rồi <b>Đăng lên thư viện</b> để mọi người cùng tập.</p>
+  <section id="bookBox" class="book" hidden aria-labelledby="bookTitle">
+    <div class="bookhead"><h3 class="libsub" id="bookTitle">Tuyển tập</h3><span class="note" id="bookCount"></span></div>
+    <div class="bookchips" id="bookChips" role="group" aria-label="Chủ đề"></div>
+    <ol class="songlist" id="bookList"></ol>
+    <button class="btn" id="bookMore" hidden>Xem thêm</button>
+  </section>
   <h3 class="libsub">Mọi người đã đăng</h3>
   <div class="cards" id="libCards"><p class="note">Đang tải…</p></div>
   <button class="btn" id="libMore" hidden>Xem thêm</button>

@@ -3,6 +3,8 @@
 Trang web tập hát bè cho ca đoàn. Tải ảnh chụp hoặc PDF bản nhạc lên, trang tự nhận diện nốt,
 tách từng bè (Soprano, Alto, Tenor, Bass hoặc bè chính, bè phụ) rồi phát cho bạn hát theo.
 Bài đã đọc xong có thể đăng lên **thư viện chung** để mọi người cùng mở và tập.
+Trang có sẵn **Tuyển tập Thánh ca Laudato Si’** (774 bài, ĐCV Thánh Giuse Sài Gòn, 2018):
+gõ tên bài, một câu hát hoặc tên tác giả để tìm, bấm vào là tập.
 
 ## Cách hoạt động
 
@@ -14,6 +16,10 @@ Bài đã đọc xong có thể đăng lên **thư viện chung** để mọi ng
   rồi tách bè theo hướng đuôi nốt. Ô nhịp nào cộng sai số phách thì trang đánh dấu để bạn sửa.
 - **Đọc bằng AI (tuỳ chọn, mặc định tắt)** (`public/js/reader.js` → `api/read.js`): chỉ hiện nút
   "Nhờ AI đọc lại" khi máy chủ có khoá Claude API, hoặc khi mở trang bên trong Claude.
+- **Tuyển tập có sẵn** (`public/js/kho.js`, `public/kho/laudato-si/`): `index.json` là danh sách
+  bài (tên, tác giả, chủ đề, câu đầu, các đoạn trang của bài), `loi.json` là lời ca để tìm kiếm,
+  `p/0008.webp`… là ảnh từng trang sách (300 dpi). Khi mở bài, trang cắt đúng đoạn của bài từ
+  ảnh trang rồi đọc nốt ngay trên máy người dùng, như với bản nhạc tải lên.
 - **Thư viện** (`public/js/cloud.js`): lưu bài và ảnh trên Supabase. Mỗi trình duyệt có một
   tài khoản ẩn danh: ai cũng xem được mọi bài, nhưng chỉ máy đã đăng mới sửa hoặc xoá được bài đó.
 

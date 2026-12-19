@@ -4,6 +4,7 @@ import { Player } from './player.js';
 import { readSystem } from './reader.js';
 import { pageMasks, readSongSteps, rereadLocal } from './localread.js';
 import * as cloud from './cloud.js';
+import * as kho from './kho.js';
 
 {
 const $ = (id) => document.getElementById(id);
@@ -22,7 +23,7 @@ const state = {
   labels: false, edit: false, loopPick: null, loopM: null, transpose: 0,
   headEls: [], mboxEls: [], phEls: [], onsets: [], segs: [], activeEls: new Map(), lastSys: null,
   abort: null,
-  remote: null,            // song from the shared library: { id, mine, dirty }
+  remote: null,            // song from the shared library { id, mine, dirty }, or from a song book { kho, dirty }
   cloud: { library: false, ai: false },
 };
 const player = new Player();
@@ -43,7 +44,7 @@ const partColor = (i) => (state.song?.parts?.length || 0) <= 2 ? COLORS2[i % 2] 
 
 // ---------------- persistence ----------------
 function saveLocal() {
-  if (state.key === 'cloud' && state.remote && !state.remote.dirty) { state.remote.dirty = true; updateCloudBar(); }
+  if ((state.key === 'cloud' || state.key === 'kho') && state.remote && !state.remote.dirty) { state.remote.dirty = true; updateCloudBar(); }
   if (state.key !== 'local') return;
   try { localStorage.setItem('tapbe:song', JSON.stringify(state.song)); } catch (e) { /* too big or unavailable */ }
 }
@@ -176,6 +177,12 @@ function renderSheet() {
   const { song, score } = state;
   state.headEls = []; state.mboxEls = []; state.phEls = []; state.activeEls.clear(); state.lastSys = null;
   if (!song) return;
+  if (song.kho) {
+    const p = document.createElement('p');
+    p.className = 'songmeta';
+    p.textContent = [song.kho.author, song.kho.section, `${song.kho.book}, trang ${song.kho.page}`].filter(Boolean).join(' · ') + (song.kho.star ? ' · bài chưa được đối chiếu với bản in của tác giả' : '');
+    sheet.appendChild(p);
+  }
   const hp = headParts();
   const unused = new Set();
   for (const iss of score.issues) if (iss.kind === 'unused') for (const id of iss.ids) unused.add(`${iss.page}:${id}`);
@@ -229,6 +236,20 @@ function renderSheet() {
     div.append(img, svg);
     sheet.appendChild(div);
   });
+  for (const x of song.extra || []) {
+    if (!okSrc(x.src)) continue;
+    const div = document.createElement('div');
+    div.className = 'page extra';
+    const img = document.createElement('img');
+    img.alt = 'Phần lời của bài'; img.loading = 'lazy';
+    img.onload = () => {
+      div.style.aspectRatio = `${img.naturalWidth} / ${Math.round(img.naturalHeight * (x.y1 - x.y0))}`;
+      img.style.marginTop = `${(-x.y0 * img.naturalHeight / img.naturalWidth * 100).toFixed(3)}%`;
+    };
+    img.src = x.src;
+    div.appendChild(img);
+    sheet.appendChild(div);
+  }
   paintLoop();
   onTick(player.pos, true);
 }
@@ -540,8 +561,6 @@ async function handleFiles(files) {
   setView('practice');
   if (!IN_CLAUDE) history.pushState(null, '', '?draft=1');
   player.stop(); setPlayIcon(false);
-  const ctrl = new AbortController();
-  state.abort = ctrl;
   try {
     progress('Đang mở tệp…', 0.02);
     $('ptitle').textContent = 'Đang đọc bản nhạc';
@@ -550,10 +569,23 @@ async function handleFiles(files) {
       if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) raw.push(...await pdfCanvases(f));
       else raw.push(await imageCanvas(f));
     }
+    await readCanvases(raw, { title: files[0].name.replace(/\.[^.]+$/, '') }, 'local');
+  } catch (e) {
+    showError('Có lỗi khi đọc bản nhạc: ' + (e?.message || e));
+    hideProgress();
+  }
+}
+
+// Finds staves and notes on each picture, then reads rhythm and parts, all on this device.
+async function readCanvases(raw, base, key, opts = {}) {
+  const ctrl = new AbortController();
+  state.abort = ctrl;
+  try {
     const pages = [], canvases = [], masks = [], skipped = [];
     for (let i = 0; i < raw.length; i++) {
       progress(`Đang tìm khuông và đầu nốt (trang ${i + 1}/${raw.length})…`, 0.05 + 0.1 * i / raw.length);
       await nextFrame();
+      if (ctrl.signal.aborted) return;
       const res = readPage(raw[i]);
       const q = quality(res);
       if (!q.ok) { skipped.push(`Trang ${i + 1}: ${q.reason}`); continue; }
@@ -562,14 +594,14 @@ async function handleFiles(files) {
       pages.push({ src: res.canvas.toDataURL('image/jpeg', 0.9), omr: stripOmr(res), read: [], ignored: [], errors: {} });
     }
     if (!pages.length) { hideProgress(); renderSheet(); showError(skipped.join(' ') || 'Không đọc được tệp này.'); return; }
-    const song = { title: files[0].name.replace(/\.[^.]+$/, ''), tempo: player.bpm, pages, parts: [] };
+    const song = { ...base, tempo: player.bpm, pages, parts: [] };
     state.canvases = canvases;
-    setSong(song, 'local', { keepTempo: true });
+    setSong(song, key, { keepTempo: true, remote: opts.remote });
     if (skipped.length) showError(skipped.join(' '));
     const total = pages.reduce((a, p) => a + p.omr.systems.length, 0);
     progress('Đang đọc trường độ và bè…', 0.15);
     await nextFrame();
-    // reads straight from the image on this device; the masks of a page are dropped once read
+    // the masks of a page are dropped once read
     const steps = readSongSteps(pages, (pi) => { const m = pageMasks(canvases[pi], pages[pi].omr, masks[pi]); masks[pi] = null; return m; });
     let results;
     for (;;) {
@@ -588,14 +620,36 @@ async function handleFiles(files) {
       delete page.errors[si];
     }
     song.parts = defaultParts(song);
-    setSong(song, 'local', { keepTempo: true });
-    saveLocal();
+    setSong(song, key, { keepTempo: true, remote: opts.remote });
+    if (key === 'local') saveLocal();
   } catch (e) {
     showError('Có lỗi khi đọc bản nhạc: ' + (e?.message || e));
   } finally {
     hideProgress();
     state.abort = null;
   }
+}
+
+// A song of a song book bundled with the site: its pages are read now, on this device.
+async function openKho(ref) {
+  const m = /^([a-z]+)-(\d+)$/.exec(ref || '');
+  if (!m || !kho.bookOf(m[1])) throw new Error('Đường dẫn bài hát không đúng.');
+  player.stop(); setPlayIcon(false);
+  setView('practice');
+  $('sheet').innerHTML = '<div class="empty">Đang mở bài…</div>';
+  const book = await kho.loadBook(m[1]);
+  const s = book.byId.get(m[2]);
+  if (!s) throw new Error('Không tìm thấy bài này trong tuyển tập.');
+  $('songTitle').value = s.t;
+  document.title = `${s.t} · Tập bè`;
+  $('ptitle').textContent = s.t;
+  progress('Đang tải trang nhạc…', 0.02);
+  let raw;
+  try {
+    raw = await kho.songCanvases(book, s, (i, n) => progress(`Đang tải trang nhạc ${i + 1}/${n}…`, 0.02 + 0.03 * i / n));
+  } catch (e) { hideProgress(); throw e; }
+  const base = { title: s.t, kho: { ref, author: s.a || '', section: s.sec, page: s.n, book: book.name, star: !!s.u }, extra: kho.extraPages(book, s) };
+  await readCanvases(raw, base, 'kho', { remote: { kho: ref, mine: false, dirty: false } });
 }
 
 // Reads one system again: on this device (back to what the page showed, dropping edits),
@@ -858,11 +912,11 @@ function hasReading() { return !!state.song?.pages?.some(p => (p.read || []).som
 
 function updateCloudBar() {
   const lib = state.cloud.library, r = state.remote, k = state.key;
-  const pub = lib && ((k === 'local' && hasReading()) || (k === 'cloud' && r && !r.mine && r.dirty));
+  const pub = lib && ((k === 'local' && hasReading()) || ((k === 'cloud' || k === 'kho') && r && !r.mine && r.dirty));
   $('pubBtn').hidden = !pub;
-  $('pubBtn').textContent = k === 'cloud' ? 'Đăng bản đã sửa' : 'Đăng lên thư viện';
+  $('pubBtn').textContent = k === 'cloud' || k === 'kho' ? 'Đăng bản đã sửa' : 'Đăng lên thư viện';
   $('saveBtn').hidden = !(k === 'cloud' && r?.mine && r.dirty);
-  $('shareBtn').hidden = IN_CLAUDE || !(k === 'cloud' || SAMPLES[k]);
+  $('shareBtn').hidden = IN_CLAUDE || !(k === 'cloud' || k === 'kho' || SAMPLES[k]);
   $('cloudBar').hidden = $('pubBtn').hidden && $('saveBtn').hidden && $('shareBtn').hidden;
   $('delBtn').hidden = !(k === 'cloud' && r?.mine);
   document.title = state.song?.title ? `${state.song.title} · Tập bè` : 'Tập bè';
@@ -878,6 +932,7 @@ async function route() {
   const q = new URLSearchParams(location.search);
   try {
     if (q.get('song')) await openCloud(q.get('song'));
+    else if (q.get('bai')) await openKho(q.get('bai'));
     else if (SAMPLES[q.get('sample')]) await loadSample(q.get('sample'));
     else if (q.has('draft') && loadLocal()?.pages?.length) setSong(loadLocal(), 'local');
     else await showLibrary();
@@ -924,6 +979,7 @@ async function showLibrary() {
   const draft = loadLocal();
   if (draft?.pages?.length) sc.appendChild(card({ href: '?draft=1', title: draft.title || 'Bản nháp', thumb: draft.pages[0].src, parts: (draft.parts || []).map(p => p.name), sub: 'Bản đang làm trên máy này, chưa đăng' }));
   for (const [k, m] of Object.entries(SAMPLES)) sc.appendChild(card({ href: `?sample=${k}`, title: m.title, thumb: `samples/${k}.png`, parts: m.parts, sub: `Bài mẫu · ${m.parts.length} bè` }));
+  showBook();
   if (!state.cloud.library) {
     $('libCards').innerHTML = '<p class="note">Thư viện chung chưa được nối với Supabase. Bạn vẫn tải bản nhạc lên và tập được trên máy này.</p>';
     $('libMore').hidden = true;
@@ -946,6 +1002,69 @@ async function loadLib(reset) {
   lib.last = rows.length ? rows[rows.length - 1].created_at : lib.last;
   $('libMore').hidden = rows.length < 24;
   if (reset && !rows.length) box.innerHTML = `<p class="note">${lib.q ? 'Không có bài nào khớp.' : 'Chưa có bài nào. Hãy tải bản nhạc lên và đăng bài đầu tiên!'}</p>`;
+}
+
+// ---- song book: searched on this device
+const bk = { book: null, sec: null, n: 0, lyrics: false };
+async function showBook() {
+  const box = $('bookBox');
+  try { bk.book = await kho.loadBook('ls'); } catch (e) { box.hidden = true; return; }
+  box.hidden = false;
+  $('bookTitle').textContent = bk.book.name;
+  const chips = $('bookChips');
+  if (!chips.childElementCount) {
+    ['Tất cả', ...bk.book.sections].forEach((name, i) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'bchip'; b.textContent = name;
+      b.setAttribute('aria-pressed', String(i === 0));
+      b.addEventListener('click', () => {
+        bk.sec = i === 0 ? null : i - 1;
+        chips.querySelectorAll('.bchip').forEach((c, k) => c.setAttribute('aria-pressed', String(k === i)));
+        renderBook(true);
+      });
+      chips.appendChild(b);
+    });
+  }
+  renderBook(true);
+}
+function lyricLine(s, q) {
+  const fq = kho.fold(q);
+  if (!fq || !s.lyr || s.ft.includes(fq) || (s.ff && s.ff.includes(fq))) return null;
+  const words = fq.split(' ');
+  const lines = s.lyr.split(' / ');
+  const hit = lines.find(l => kho.fold(l).includes(fq)) || lines.find(l => words.every(w => kho.fold(l).includes(w)));
+  return hit ? hit.replace(/^(\d+\.|đk:)\s*/i, '') : null;
+}
+function renderBook(reset) {
+  if (!bk.book) return;
+  const q = $('libSearch').value.trim();
+  if (q && !bk.lyrics) {
+    bk.lyrics = true;
+    kho.loadLyrics(bk.book).then((ok) => { if (ok && $('libSearch').value.trim()) renderBook(true); });
+  }
+  const list = kho.search(bk.book, q, { section: bk.sec });
+  if (reset) bk.n = 0;
+  const box = $('bookList');
+  if (reset) box.textContent = '';
+  const upto = Math.min(list.length, bk.n + 40);
+  for (let k = bk.n; k < upto; k++) {
+    const s = list[k];
+    const li = document.createElement('li');
+    const a = document.createElement('a');
+    a.href = `?bai=${bk.book.key}-${s.i}`;
+    const line = lyricLine(s, q);
+    a.innerHTML = `<span class="st"><b>${esc(s.t)}</b><span class="pg">tr. ${s.n}</span></span>`
+      + `<span class="sm2">${esc([s.a, bk.sec === null ? s.sec : ''].filter(Boolean).join(' · '))}</span>`
+      + (line ? `<span class="fl">“${esc(line)}”</span>` : s.f ? `<span class="fl">${esc(s.f)}…</span>` : '');
+    a.addEventListener('click', (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(a.getAttribute('href')); });
+    li.appendChild(a);
+    box.appendChild(li);
+  }
+  bk.n = upto;
+  const total = bk.sec === null ? bk.book.songs.length : bk.book.songs.filter(s => s.c === bk.sec).length;
+  $('bookCount').textContent = q ? `${list.length} bài khớp` : `${total} bài`;
+  $('bookMore').hidden = upto >= list.length;
+  if (!list.length) box.innerHTML = `<li class="note">Không có bài nào khớp “${esc(q)}”${bk.sec !== null ? ' trong chủ đề này' : ''}.</li>`;
 }
 
 function openPublish() {
@@ -1009,7 +1128,7 @@ async function copyText(t) {
   try { await navigator.clipboard.writeText(t); return true; } catch (e) { return false; }
 }
 async function shareSong() {
-  const url = location.origin + location.pathname + (state.key === 'cloud' ? `?song=${state.remote.id}` : `?sample=${state.key}`);
+  const url = location.origin + location.pathname + (state.key === 'cloud' ? `?song=${state.remote.id}` : state.key === 'kho' ? `?bai=${state.remote.kho}` : `?sample=${state.key}`);
   if (navigator.share && matchMedia('(pointer: coarse)').matches) {
     try { await navigator.share({ title: state.song?.title || 'Tập bè', url }); return; } catch (e) { if (e?.name === 'AbortError') return; }
   }
@@ -1037,7 +1156,12 @@ $('saveBtn').addEventListener('click', saveCloud);
 $('shareBtn').addEventListener('click', shareSong);
 $('delBtn').addEventListener('click', deleteCloud);
 $('libMore').addEventListener('click', () => loadLib(false));
-$('libSearch').addEventListener('input', (e) => { clearTimeout(lib.timer); lib.timer = setTimeout(() => { lib.q = e.target.value; loadLib(true); }, 300); });
+$('libSearch').addEventListener('input', (e) => {
+  renderBook(true);
+  if (!state.cloud.library) return;
+  clearTimeout(lib.timer); lib.timer = setTimeout(() => { lib.q = e.target.value; loadLib(true); }, 300);
+});
+$('bookMore').addEventListener('click', () => renderBook(false));
 addEventListener('beforeunload', (e) => { if (state.remote?.dirty) { e.preventDefault(); e.returnValue = ''; } });
 $('playBtn').addEventListener('click', togglePlay);
 $('stopBtn').addEventListener('click', () => { player.stop(); setPlayIcon(false); });
