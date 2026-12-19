@@ -31,6 +31,28 @@ export function letterName(midi) {
   return names[midi % 12] + (Math.floor(midi / 12) - 1);
 }
 
+// The written name of a note (letter + sharps/flats), kept when the song is
+// transposed: the new key is the one with fewer accidentals, and every note is
+// spelled in it the way the original was spelled in the original key.
+const VI = ['Đô', 'Rê', 'Mi', 'Fa', 'Sol', 'La', 'Si'];
+const FIFTHS = [0, 2, 4, -1, 1, 3, 5]; // C D E F G A B on the circle of fifths
+export function spellNote(dia, alter, key = 0, tr = 0) {
+  const li = ((dia % 7) + 7) % 7;
+  let f = FIFTHS[li] + 7 * (alter || 0);
+  let oct = Math.floor(dia / 7);
+  const midi = 12 * (oct + 1) + SEMI[li] + (alter || 0) + tr;
+  if (tr) {
+    let k2 = (((key || 0) + 7 * tr) % 12 + 12) % 12;
+    if (k2 > 6) k2 -= 12;
+    f += k2 - (key || 0);
+  }
+  const L = 'FCGDAEB'[((f + 1) % 7 + 7) % 7], a = Math.floor((f + 1) / 7);
+  const l2 = LETTERS.indexOf(L);
+  oct = Math.round((midi - SEMI[l2] - a) / 12) - 1;
+  const sign = a > 0 ? '♯'.repeat(a) : a < 0 ? '♭'.repeat(-a) : '';
+  return { name: VI[l2] + sign, oct };
+}
+
 function keyAlter(key, letter) {
   if (key > 0 && SHARPS.slice(0, key).includes(letter)) return 1;
   if (key < 0 && FLATS.slice(0, -key).includes(letter)) return -1;
@@ -58,13 +80,14 @@ export function flatten(song) {
         const prev = lastStaves?.[Math.min(k, (lastStaves?.length || 1) - 1)] || {};
         return { clef: own.clef || prev.clef || 'G', key: Number.isFinite(own.key) ? own.key : (prev.key ?? 0) };
       });
-      let time = sys.time || lastTime;
-      lastStaves = staves;
+      let time = sys.time || lastTime, cur = staves;
       (sys.measures || []).forEach((m, mi) => {
         if (m.time) time = m.time; // a time change inside the system
-        out.push({ page: pi, system: si, mIndex: mi, staffIdx, staves, time, bars: m.bars || {}, text: m.text || '', raw: m, heads });
+        // a key change inside the system: from this measure on
+        if (Array.isArray(m.keys)) cur = cur.map((sv, k) => (Number.isFinite(m.keys[k]) ? { ...sv, key: m.keys[k] } : sv));
+        out.push({ page: pi, system: si, mIndex: mi, staffIdx, staves: cur, time, bars: m.bars || {}, text: m.text || '', raw: m, heads });
       });
-      lastTime = time;
+      lastStaves = cur; lastTime = time;
     });
   });
   // guess the time signature if never printed: most common measure length
@@ -112,7 +135,7 @@ function measurePitches(m, carry) {
         let alter;
         if (printed !== undefined && printed in ACC) { alter = ACC[printed]; local.set(dia, alter); }
         else if (local.has(dia)) alter = local.get(dia);
-        else if (carry.has(`${k}:${it.which}:${dia}`)) alter = carry.get(`${k}:${it.which}:${dia}`);
+        else if (it.t === 0 && carry.has(`${k}:${it.which}:${dia}`)) alter = carry.get(`${k}:${it.which}:${dia}`);
         else alter = keyAlter(sv.key, letter);
         const midi = 12 * (octave + 1) + SEMI[LETTERS.indexOf(letter)] + alter;
         pitchOf.set(`${it.which}:${it.i}:${id}`, { midi, dia, alter });

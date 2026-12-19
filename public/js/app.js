@@ -1,5 +1,5 @@
 import { readPage, quality } from './omr.js';
-import { buildScore, defaultParts, evLen } from './score.js';
+import { buildScore, defaultParts, evLen, spellNote } from './score.js';
 import { Player } from './player.js';
 import { readSystem } from './reader.js';
 import { pageMasks, readSongSteps, rereadLocal } from './localread.js';
@@ -16,6 +16,12 @@ const DNAME = { '1': 'tròn', '2': 'trắng', '4': 'đen', '8': 'móc đơn', '1
 const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const solf = (midi) => SOLF[((midi % 12) + 12) % 12];
 const solfOct = (midi) => solf(midi) + (Math.floor(midi / 12) - 1);
+// the written name (La♭, not Sol♯), from the staff position and its accidental
+const noteName = (n, tr = 0, oct = false) => {
+  if (!Number.isFinite(n.dia)) return oct ? solfOct(n.midi + tr) : solf(n.midi + tr);
+  const s = spellNote(n.dia, n.alter, n.key, tr);
+  return oct ? s.name + s.oct : s.name;
+};
 
 const state = {
   song: null, key: null, score: null, canvases: [],
@@ -153,7 +159,8 @@ function headParts() {
   const parts = new Map(), midi = new Map();
   score.measures.forEach((m) => {
     m.info.forEach((st, k) => {
-      for (const which of ['upper', 'lower']) for (const ev of st[which]) for (const n of ev.notes) midi.set(`${m.page}:${n.id}`, n.midi);
+      const key = (m.staves[Math.min(k, m.staves.length - 1)] || {}).key || 0;
+      for (const which of ['upper', 'lower']) for (const ev of st[which]) for (const n of ev.notes) midi.set(`${m.page}:${n.id}`, { midi: n.midi, dia: n.dia, alter: n.alter, key });
     });
   });
   song.parts.forEach((p, pi) => {
@@ -218,10 +225,10 @@ function renderSheet() {
       const c = el('ellipse', { cx: h.x, cy: h.y, rx: sp * 0.78, ry: sp * 0.62, class: 'hd' + (isUnused ? ' unused' : ''), stroke: color });
       gH.appendChild(c);
       map.set(h.id, c);
-      const midi = hp.midi.get(key);
-      if (midi !== undefined) {
+      const pn = hp.midi.get(key);
+      if (pn !== undefined) {
         const lb = el('text', { x: h.x + sp * 0.8, y: h.y + sp * 1.55, class: 'lbl', fill: color, 'font-size': Math.round(sp * 1.15) });
-        lb.textContent = solf(midi + state.transpose);
+        lb.textContent = noteName(pn, state.transpose);
         gL.appendChild(lb);
       }
     }
@@ -795,7 +802,7 @@ function renderEditor() {
         const isSel = ed.sel && ed.sel.k === lane.k && ed.sel.which === lane.which && ed.sel.idx === idx;
         b.className = 'chip' + (e.r ? ' rest' : '') + (isSel ? ' sel' : '');
         const pv = pitched[idx];
-        const name = e.r ? 'Dấu lặng' : (pv?.notes?.length ? pv.notes.map(n => solfOct(n.midi)).join('+') : '?');
+        const name = e.r ? 'Dấu lặng' : (pv?.notes?.length ? pv.notes.map(n => noteName({ ...n, key: m.staves[Math.min(lane.k, m.staves.length - 1)]?.key || 0 }, 0, true)).join('+') : '?');
         b.innerHTML = `<span>${esc(name)}${e.tie ? ' ⌒' : ''}</span><small>${esc(DNAME[e.d] || e.d)}${e.dot ? ' chấm' : ''}${e.tup ? ' chùm 3' : ''}</small>`;
         b.addEventListener('click', () => { ed.sel = { k: lane.k, which: lane.which, idx }; renderEditor(); if (pv?.notes?.[0]) player.preview(pv.notes[0].midi, lane.parts[0]?.i ?? 0, 0.5); });
         chips.appendChild(b);

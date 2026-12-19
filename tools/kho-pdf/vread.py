@@ -1,6 +1,7 @@
 # Reads the music of one PDF page exactly from its vector content (Opus glyphs + drawings)
 # into the app's omr/read structures (coordinates in PDF points; converted later).
 import collections, re
+import pymupdf as fitz
 import prims, staves as stv
 
 HEADS = {('Std', 'œ'): ('f', 1.34), ('SpecialStd', 'e'): ('f', 1.0), ('Std', '˙'): ('h', 1.38),
@@ -10,6 +11,9 @@ FLAGS = {('Std', 'j'): (1, 'up'), ('Std', 'J'): (1, 'down'), ('Std', 'r'): (2, '
 ACCS = {('Std', '#'): '#', ('Std', 'b'): 'b', ('Std', 'n'): 'n'}
 CLEFS = {('Std', '&'): 'G', ('Std', '?'): 'F', ('SpecialStd', '‹'): 'G8'}
 DIG = set('23468')
+# standard places of key signature accidentals (steps above the bottom line)
+KEY_SHARPS = {'G': [8, 5, 9, 6, 3, 7, 4], 'G8': [8, 5, 9, 6, 3, 7, 4], 'F': [6, 3, 7, 4, 1, 5, 2]}
+KEY_FLATS = {'G': [4, 7, 3, 6, 2, 5, 1], 'G8': [4, 7, 3, 6, 2, 5, 1], 'F': [2, 5, 1, 4, 0, 3, -1]}
 EPS = 1e-6
 DEBUG = False
 
@@ -29,12 +33,79 @@ def ev_len(e):
     return q
 
 
+# where the clef glyph's origin sits, in staff spaces below the top line
+CLEF_REF = {'G': 3.0, 'F': 1.0, 'G8': 6.6}
+
+def align_to_clefs(S, L, G, pno, warn):
+    """A page can carry a second copy of a staff, shifted and hidden by clipping. The notes,
+    clef and key are placed on the visible one: keep the five lines that agree with the clef."""
+    rows = [l for l in L if abs(l['y1'] - l['y0']) < 0.05 and abs(l['x1'] - l['x0']) > 40 and l['w'] < 0.55]
+    clefs = []
+    for g in G:
+        k = (g['font'][4:], g['c'])
+        if k in CLEFS: clefs.append(dict(x=g['x'], y=g['y'], c=CLEFS[k], size=g['size']))
+    out = []
+    for s in S:
+        sp = s['sp']
+        cl = [c for c in clefs if s['x0'] - 1 <= c['x'] <= s['x0'] + 4 * sp and s['lines'][0] - 3 * sp <= c['y'] <= s['lines'][4] + 3 * sp and c['size'] / sp >= 3.2]
+        s['clef_ok'] = None
+        if cl:
+            c = min(cl, key=lambda c: abs(c['y'] - (s['lines'][0] + CLEF_REF[c['c']] * sp)))
+            top = c['y'] - CLEF_REF[c['c']] * sp
+            d = (top - s['lines'][0]) / (sp / 2)
+            s['clef_ok'] = abs(d) < 0.5
+            if not s['clef_ok']:
+                want = [top + i * sp for i in range(5)]
+                found = []
+                for y in want:
+                    r = [l for l in rows if abs(l['y0'] - y) < 0.3 and min(l['x0'], l['x1']) < s['x0'] + 5 and max(l['x0'], l['x1']) > s['x1'] - 5]
+                    if r: found.append(r[0]['y0'])
+                if len(found) == 5:
+                    warn.append(f'p{pno}: staff at {s["lines"][0]:.1f} moved to the lines of its clef ({found[0]:.1f})')
+                    s['lines'] = found; s['sp'] = (found[4] - found[0]) / 4; s['clef_ok'] = True
+        out.append(s)
+    # copies of one staff found twice: keep the one its clef agrees with
+    keep = []
+    for s in sorted(out, key=lambda s: (s['clef_ok'] is not True, s['lines'][0])):
+        if any(abs(o['lines'][0] - s['lines'][0]) < 1.2 * s['sp'] and min(o['x1'], s['x1']) - max(o['x0'], s['x0']) > 0.5 * (s['x1'] - s['x0']) for o in keep):
+            warn.append(f'p{pno}: dropped a second copy of the staff at {s["lines"][0]:.1f}')
+            continue
+        keep.append(s)
+    keep.sort(key=lambda s: (s['lines'][0], s['x0']))
+    return keep
+
+
+def visible_staves(pg, S, pno, warn):
+    """Staves outside the clipping of the placed music are in the file but not on the page."""
+    import numpy as np
+    Z = 2
+    pm = pg.get_pixmap(matrix=fitz.Matrix(Z, Z), colorspace=fitz.csGRAY)
+    a = np.frombuffer(pm.samples, dtype=np.uint8).reshape(pm.height, pm.width)
+    def ink(x, y):
+        X, Y = int(round(x * Z)), int(round(y * Z))
+        if not (0 <= Y < a.shape[0] and 0 <= X < a.shape[1]): return False
+        return a[max(0, Y - 1):Y + 2, max(0, X - 1):X + 2].min() < 140
+    out = []
+    for s in S:
+        xs = [s['x0'] + (s['x1'] - s['x0']) * (i + 0.5) / 24 for i in range(24)]
+        f = sum(ink(x, y) for y in s['lines'] for x in xs) / (5 * len(xs))
+        if f < 0.5:
+            warn.append(f'p{pno}: staff at {s["lines"][0]:.1f} is not visible on the page')
+            continue
+        out.append(s)
+    return out
+
+
 def read_page(doc, pno, warn=None):
     warn = warn if warn is not None else []
     pg = doc[pno - 1]
     G = prims.glyphs(pg)
     L, F, C = prims.drawings(pg)
     S = stv.find_staves(L)
+    if not S:
+        return None
+    S = align_to_clefs(S, L, G, pno, warn)
+    S = visible_staves(pg, S, pno, warn)
     if not S:
         return None
     for i, s in enumerate(S):
@@ -130,22 +201,56 @@ def read_page(doc, pno, warn=None):
         hd.append(h)
     heads = hd
 
-    # key signatures: a chain of accidentals right after the clef (or the staff start)
+    # key signatures: a chain of accidentals 3.5 spaces after the clef, about 1.1-1.3 spaces
+    # apart, on the standard lines of the clef. An accidental right before a note at its
+    # height may instead belong to the note: neighbours on the page decide those.
     key_accs = set()
+    def step_of(y, s): return round((s['bottom'] - y) / (s['sp'] / 2))
+    keyinfo = {}
+    staffinfo_clef = {}
     for s in S:
-        cl = [c for c in clefs if staff_of(c['y'], c['x']) is s and c['x'] < s['x0'] + 4 * s['sp']]
-        start = (cl[0]['x'] + 2.0 * s['sp']) if cl else s['x0'] + 0.3 * s['sp']
-        cand = sorted([(a['x'], ai) for ai, a in enumerate(accs) if s['top'] - 2 * s['sp'] <= a['y'] <= s['bottom'] + 1.0 * s['sp'] and a['x'] >= start - 0.5 * s['sp']])
-        last = start
+        sp_ = s['sp']
+        cl = [c for c in clefs if staff_of(c['y'], c['x']) is s and c['x'] < s['x0'] + 4 * sp_]
+        cl.sort(key=lambda c: c['x'])
+        clef = cl[0]['c'] if cl else 'G'
+        staffinfo_clef[s['i']] = cl[0]['c'] if cl else None
+        if cl: start, tol = cl[0]['x'] + 3.5 * sp_, 0.45 * sp_
+        if cl: start, tol = cl[0]['x'] + 4.2 * sp_, 1.15 * sp_
+        else: start, tol = s['x0'] + 1.0 * sp_, 1.5 * sp_
+        cand = sorted([(a['x'], ai) for ai, a in enumerate(accs) if s['top'] - 2 * sp_ <= a['y'] <= s['bottom'] + 1.5 * sp_ and staff_of(a['y'], a['x']) is s and a['x'] >= start - tol])
         chain = []
         for x, ai in cand:
-            if x - last > (2.2 if not chain else 1.6) * s['sp']: break
-            chain.append(ai); last = x
-        kinds = {accs[ai]['a'] for ai in chain}
-        if len(kinds) == 1 and kinds != {'n'}:
-            s['keyacc'] = chain; key_accs.update(chain)
-        else: s['keyacc'] = []
-
+            if not chain:
+                if abs(x - start) > tol: break
+            else:
+                g = x - accs[chain[-1]]['x']
+                if not (0.95 * sp_ <= g <= 1.4 * sp_): break
+                if accs[ai]['a'] != accs[chain[0]]['a'] and accs[chain[0]]['a'] != 'n': break
+            chain.append(ai)
+        # naturals first (cancelling the old key), then the new key
+        nat = [ai for ai in chain if accs[ai]['a'] == 'n']
+        rest = [ai for ai in chain if accs[ai]['a'] != 'n']
+        kind = accs[rest[0]]['a'] if rest else None
+        if rest and any(accs[ai]['a'] != kind for ai in rest): rest = rest[:[accs[ai]['a'] for ai in rest].index(next(a for a in [accs[ai]['a'] for ai in rest] if a != kind))]
+        pat = (KEY_SHARPS if kind == '#' else KEY_FLATS).get(clef, KEY_SHARPS['G']) if kind else []
+        steps = [step_of(accs[ai]['y'], s) for ai in rest]
+        n_ok = 0
+        while n_ok < len(steps) and n_ok < len(pat) and steps[n_ok] == pat[n_ok]: n_ok += 1
+        sure = True
+        def before_note(ai):
+            a = accs[ai]
+            return any(h['staff'] == s['i'] and abs(h['y'] - a['y']) < 0.3 * sp_ and -0.5 * sp_ < h['x0'] - a['x1'] < 1.6 * sp_ for h in heads)
+        alt = None
+        if rest and n_ok == 0:
+            # not on a key signature line: maybe the first note's own accidental
+            rest = rest[:1]; sure = False; alt = 0
+        else:
+            rest = rest[:n_ok]
+            # the last accidental kept, right before a note at its height: could be the note's
+            if rest and before_note(rest[-1]):
+                sure = False; alt = (len(rest) - 1) * (1 if kind == '#' else -1)
+        key = 0 if not rest else (len(rest) if kind == '#' else -len(rest))
+        keyinfo[s['i']] = dict(key=key, sure=sure, nat=nat, rest=rest, alt=alt)
     # bar glyphs: find their real extents through the staff
     for gb in glyph_bars:
         s = S[gb['staff']]
@@ -167,6 +272,30 @@ def read_page(doc, pno, warn=None):
     sys_of = {}
     for si, g in enumerate(systems):
         for k in g: sys_of[k] = si
+
+    # unsure keys: take the reading that agrees with the sure staves around (same system first)
+    sure_keys = {k: v['key'] for k, v in keyinfo.items() if v['sure']}
+    for k, v in keyinfo.items():
+        if v['sure']: continue
+        # staves of one system share their key; else it goes on from the staff before
+        same = [sure_keys[j] for j in systems[sys_of[k]] if j in sure_keys]
+        if same:
+            want = collections.Counter(same).most_common(1)[0][0]
+            if want == v['alt'] and v['alt'] != v['key']:
+                warn.append(f'p{pno}: staff {k}: accidental after the clef read as a note accidental (key {v["alt"]})')
+                v['key'] = v['alt']; v['rest'] = v['rest'][:abs(v['alt'])]
+            continue
+        col = [j for j in sure_keys if min(S[j]['x1'], S[k]['x1']) - max(S[j]['x0'], S[k]['x0']) > 0]
+        above = [j for j in col if S[j]['top'] < S[k]['top']]
+        below = [j for j in col if S[j]['top'] > S[k]['top']]
+        ref = max(above, key=lambda j: S[j]['top']) if above else (min(below, key=lambda j: S[j]['top']) if below else None)
+        if ref is not None and sure_keys[ref] == v['alt'] and v['alt'] != v['key']:
+            warn.append(f'p{pno}: staff {k}: accidental after the clef read as a note accidental (key {v["alt"]})')
+            v['key'] = v['alt']; v['rest'] = v['rest'][:abs(v['alt'])]
+    for s in S:
+        v = keyinfo[s['i']]
+        s['keyacc'] = v['nat'] + v['rest']; s['keyval'] = v['key']
+        key_accs.update(s['keyacc'])
 
     # ---- barlines per system (merge lines close together)
     sysbars = collections.defaultdict(list)
@@ -326,6 +455,67 @@ def read_page(doc, pno, warn=None):
                 if i != j and abs(ds[i][1] - ds[j][1]) < 0.2 * sp and 0.3 * sp < ds[j][0] - ds[i][0] < 1.3 * sp:
                     h['dots'] = 2
 
+    # ---- key changes inside a system: a key signature right after a barline
+    key_changes = collections.defaultdict(list)   # staff -> [(x, key)]
+    for si, bl in BAR.items():
+        for k in systems[si]:
+            s = S[k]; sp_ = s['sp']
+            clef = (staffinfo_clef.get(k) or 'G')
+            for b in bl:
+                if b['start']: continue
+                cand = sorted([(a['x'], ai) for ai, a in enumerate(accs) if ai not in key_accs and staff_of(a['y'], a['x']) is s and b['xb'] + 0.1 * sp_ <= a['x'] <= b['xb'] + 2.2 * sp_ + 1.4 * sp_ * 7])
+                chain = []
+                for x, ai in cand:
+                    if not chain:
+                        if x > b['xb'] + 2.2 * sp_: break
+                    else:
+                        g = x - accs[chain[-1]]['x']
+                        if not (0.95 * sp_ <= g <= 1.4 * sp_): break
+                    chain.append(ai)
+                if not chain: continue
+                nat = [ai for ai in chain if accs[ai]['a'] == 'n']
+                rest = [ai for ai in chain if accs[ai]['a'] != 'n']
+                if nat and rest and chain.index(rest[0]) < len(nat): continue   # naturals must come first
+                kind = accs[rest[0]]['a'] if rest else None
+                if rest and any(accs[ai]['a'] != kind for ai in rest): continue
+                if rest:
+                    pat = (KEY_SHARPS if kind == '#' else KEY_FLATS).get(clef, KEY_SHARPS['G'])
+                    steps = [step_of(accs[ai]['y'], s) for ai in rest]
+                    if steps != pat[:len(steps)]: continue
+                # accidentals each in front of a note at its height belong to those notes;
+                # a single one counts as a new key only after a double barline
+                def before_note(ai, reach):
+                    a = accs[ai]
+                    return any(h['staff'] == k and abs(h['y'] - a['y']) < 0.3 * sp_ and -0.5 * sp_ < h['x0'] - a['x1'] < reach * sp_ for h in heads)
+                if len(chain) == 1 and (not (b['double'] or b['heavy']) or before_note(chain[0], 1.6)): continue
+                if len(chain) > 1 and all(before_note(ai, 3.5) for ai in chain): continue
+                key = 0 if not rest else (len(rest) if kind == '#' else -len(rest))
+                key_accs.update(chain)
+                key_changes[k].append((b['x'], key))
+                warn.append(f'p{pno}: staff {k}: key changes to {key} after the barline at {b["x"]:.1f}')
+            # sometimes printed just before the barline instead (no note between it and the bar)
+            for b in bl:
+                if b['start']: continue
+                cand = sorted([(a['x'], ai) for ai, a in enumerate(accs) if ai not in key_accs and staff_of(a['y'], a['x']) is s and b['xa'] - 10 * sp_ <= a['x'] < b['xa']], reverse=True)
+                chain = []
+                for x, ai in cand:
+                    if not chain:
+                        if b['xa'] - accs[ai]['x1'] > 1.5 * sp_: break
+                    else:
+                        g = accs[chain[0]]['x'] - x
+                        if not (0.95 * sp_ <= g <= 1.4 * sp_): break
+                    chain.insert(0, ai)
+                if not chain: continue
+                if any(h['staff'] == k and accs[chain[0]]['x'] < h['x0'] < b['xa'] for h in heads): continue
+                kinds = [accs[ai]['a'] for ai in chain]
+                if len(set(kinds)) != 1 or kinds[0] == 'n': continue
+                pat = (KEY_SHARPS if kinds[0] == '#' else KEY_FLATS).get(clef, KEY_SHARPS['G'])
+                if [step_of(accs[ai]['y'], s) for ai in chain] != pat[:len(chain)]: continue
+                key = len(chain) if kinds[0] == '#' else -len(chain)
+                key_accs.update(chain)
+                key_changes[k].append((b['x'], key))
+                warn.append(f'p{pno}: staff {k}: key changes to {key} at the barline at {b["x"]:.1f} (printed before it)')
+
     # ---- accidentals: left of a head at the same height
     for h in heads: h['acc'] = None
     acc_used = set()
@@ -351,11 +541,7 @@ def read_page(doc, pno, warn=None):
         if cl and cl[0]['x'] < s['x0'] + 4 * s['sp']: clef = cl[0]['c']
         mid = (s['top'] + s['bottom']) / 2
         first_x = min([h['x0'] for h in heads if h['staff'] == s['i']] + [r['gx'] for r in rests if r['staff'] == s['i']] + [s['x1']])
-        ks = [accs[ai] for ai in s['keyacc']]
-        key = 0
-        if ks:
-            sh = sum(1 for a in ks if a['a'] == '#'); fl = sum(1 for a in ks if a['a'] == 'b')
-            key = sh if sh >= fl else -fl
+        key = s['keyval']
         # time signature digits (top and bottom of the staff, same x)
         ds = [d for d in digits if s['top'] - 0.2 * s['sp'] <= d['y'] <= s['bottom'] + 0.5 * s['sp'] and s['x0'] <= d['x'] <= s['x1']]
         times = []
@@ -530,5 +716,5 @@ def read_page(doc, pno, warn=None):
                 t = sp_['text'].strip()
                 if not t: continue
                 words.append(dict(t=t, font=sp_['font'], x=sp_['bbox'][0], y=sp_['bbox'][3], x1=sp_['bbox'][2]))
-    return dict(pno=pno, sp=sp, S=S, systems=systems, BAR=BAR, heads=heads, rests=rests, groups=groups, staffinfo=staffinfo,
+    return dict(pno=pno, sp=sp, S=S, systems=systems, BAR=BAR, heads=heads, rests=rests, groups=groups, staffinfo=staffinfo, key_changes=key_changes, accs=accs, key_accs=key_accs, clefs=clefs, digits=digits, acc_used=acc_used,
                 words=words, L=L, beams=beams, W=pg.rect.width, H=pg.rect.height, warn=warn, small=small)

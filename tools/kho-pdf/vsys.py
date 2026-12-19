@@ -78,6 +78,10 @@ def build(P, carry_time=None):
             for tx, t in mid_times:
                 if a - sp < tx < b and tx < min([g['x'] for g in gs] + [r['x'] for r in rs] + [b]):
                     m['time'] = t; cur_time = t
+            # a new key signature right after the barline that opens this measure
+            first_x = min([g['x'] for g in gs] + [r['x'] for r in rs] + [b])
+            keys = [next((key for (kx, key) in P.get('key_changes', {}).get(k, []) if a - 0.5 * sp <= kx < first_x), None) for k in sysst]
+            if any(kk is not None for kk in keys): m['keys'] = keys
             for w in texts:
                 if a - sp <= w['x'] <= b:
                     m['text'] = (m.get('text', '') + ' ' + w['t']).strip()
