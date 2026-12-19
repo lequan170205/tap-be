@@ -1,7 +1,7 @@
 // Geometric reader for printed sheet music.
 // It finds staves, noteheads (with their exact line/space position), stems,
 // augmentation dots and barlines. Rhythm, voices and repeats are read later
-// with Claude, which refers to the noteheads found here by id.
+// by localread.js, which refers to the noteheads found here by id.
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
@@ -116,7 +116,8 @@ function findStaves({ B, W, H }) {
   }
   const maxRun = Math.max(...longest);
   const cand = [];
-  for (let y = 0; y < H; y++) if (longest[y] > 0.5 * maxRun && longest[y] > W * 0.2) cand.push(y);
+  // the last system of a page is often shorter than the others
+  for (let y = 0; y < H; y++) if (longest[y] > 0.12 * maxRun && longest[y] > W * 0.1) cand.push(y);
   const groups = [];
   for (const y of cand) {
     const gq = groups[groups.length - 1];
@@ -135,11 +136,13 @@ function findStaves({ B, W, H }) {
     } else i++;
   }
   for (const s of staves) {
-    const y = Math.round(s.lines[2]);
-    // horizontal extent: longest run on the middle line (bridging tiny gaps)
+    // horizontal extent: longest run where most of the five lines have ink (bridging tiny gaps;
+    // one line alone can break up next to a heavy glyph)
+    const ys = s.lines.map(Math.round);
+    const lineInk = (x) => { let n = 0; for (const y of ys) if (B[y * W + x] || B[(y - 1) * W + x] || B[(y + 1) * W + x]) n++; return n >= 3; };
     let bestA = 0, bestB = 0, a = -1, gap = 0;
     for (let x = 0; x <= W; x++) {
-      const on = x < W && (B[y * W + x] || B[(y - 1) * W + x] || B[(y + 1) * W + x]);
+      const on = x < W && lineInk(x);
       if (on) { if (a < 0) a = x; gap = 0; }
       else if (a >= 0) {
         gap++;
@@ -153,7 +156,7 @@ function findStaves({ B, W, H }) {
 }
 
 // ---------- morphology helpers ----------
-function removeStaffLines(B, W, H, staves) {
+export function removeStaffLines(B, W, H, staves) {
   const C = B.slice();
   for (const s of staves) {
     const t = s.thick;
@@ -275,17 +278,35 @@ export function analyze(canvas) {
   // filled heads
   const O = openEllipse(C, W, H, sp * 0.36, sp * 0.26);
   const { lab: olab, comps: ocomps } = components(O, W, H);
-  ocomps.forEach((c, k) => {
-    const w = c.x1 - c.x0 + 1, h = c.y1 - c.y0 + 1;
+  const addFilled = (x0, x1, y0, y1) => {
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
     if (w < 0.85 * sp || w > 2.0 * sp || h < 0.75 * sp || h > 4.6 * sp) return;
-    const xc = (c.x0 + c.x1 + 1) / 2;
+    const xc = (x0 + x1 + 1) / 2;
     const nh = Math.max(1, Math.round(h / (0.95 * sp)));
     for (let j = 0; j < nh; j++) {
-      const hy = c.y0 + (j + 0.5) * h / nh;
+      const hy = y0 + (j + 0.5) * h / nh;
       const si = staffOf(hy, 2.8);
       if (si < 0 || clefZone(si, xc)) continue;
-      heads.push({ kind: 'filled', x: xc, y: hy, x0: c.x0, x1: c.x1 + 1, staff: si });
+      heads.push({ kind: 'filled', x: xc, y: hy, x0, x1: x1 + 1, staff: si });
     }
+  };
+  ocomps.forEach((c, k) => {
+    const w = c.x1 - c.x0 + 1, h = c.y1 - c.y0 + 1;
+    if (w > 2.0 * sp && w <= 3.3 * sp && h >= 0.75 * sp && h <= 4.6 * sp) {
+      // a second (two heads side by side on one stem): split where the shape is thinnest
+      const id = k + 1, cols = [];
+      for (let x = c.x0; x <= c.x1; x++) { let n = 0; for (let y = c.y0; y <= c.y1; y++) if (olab[y * W + x] === id) n++; cols.push(n); }
+      let cut = -1, best = Infinity;
+      for (let i = Math.round(0.35 * w); i <= Math.round(0.65 * w); i++) if (cols[i] < best) { best = cols[i]; cut = i; }
+      const part = (a, b) => {
+        let y0 = Infinity, y1 = -1;
+        for (let x = a; x <= b; x++) for (let y = c.y0; y <= c.y1; y++) if (olab[y * W + x] === id) { y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+        if (y1 >= 0) addFilled(a, b, y0, y1);
+      };
+      part(c.x0, c.x0 + cut); part(c.x0 + cut + 1, c.x1);
+      return;
+    }
+    addFilled(c.x0, c.x1, c.y0, c.y1);
   });
 
   // hollow heads: interiors are small, elongated slits tilted up to the right
@@ -460,7 +481,8 @@ export function analyze(canvas) {
     h.treble = names[((dia % 7) + 7) % 7] + Math.floor(dia / 7);
     h.x = Math.round(h.x * 10) / 10; h.y = Math.round(h.y * 10) / 10;
   });
-  return { W, H, sp, staves, systems, heads: uniq, barlines, threshold: 0 };
+  // the masks stay with this result only (not saved); localread.js reuses them
+  return { W, H, sp, staves, systems, heads: uniq, barlines, threshold: 0, masks: { B, C } };
 }
 
 // rough check that a page looks like clean printed music we can read geometrically

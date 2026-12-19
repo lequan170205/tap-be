@@ -1,4 +1,4 @@
-// Shared song library (Supabase) and AI reading through this site's own server.
+// Shared song library (Supabase), and optional AI reading through this site's own server.
 // Inside Claude (window.claude) none of this is used: the page reads with
 // Claude's built-in sample() and keeps songs in the browser only.
 

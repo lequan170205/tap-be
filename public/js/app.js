@@ -2,6 +2,7 @@ import { readPage, quality } from './omr.js';
 import { buildScore, defaultParts, evLen } from './score.js';
 import { Player } from './player.js';
 import { readSystem } from './reader.js';
+import { pageMasks, readSongSteps, rereadLocal } from './localread.js';
 import * as cloud from './cloud.js';
 
 {
@@ -25,10 +26,14 @@ const state = {
   cloud: { library: false, ai: false },
 };
 const player = new Player();
-// Inside Claude the page uses Claude's own sample(); on the website it asks /api/read.
+// Sheets are read on this device (omr.js + localread.js): no AI, no server, no cost.
+// AI is only an extra "read again" choice, where it is on: inside Claude (Claude's own
+// sample()) or on a server that set it up (/api/read).
 const IN_CLAUDE = !!(window.claude && typeof window.claude.use === 'function');
 const cloudP = cloud.initCloud();
-const samplePromise = IN_CLAUDE ? window.claude.use('sample').catch(() => null) : cloudP.then(c => (c.ai ? cloud.sample : null));
+let samplePromise = null;
+const getSample = () => (samplePromise ||= IN_CLAUDE ? window.claude.use('sample').catch(() => null) : cloudP.then(c => (c.ai ? cloud.sample : null)));
+const aiAvailable = () => IN_CLAUDE || state.cloud.ai;
 const SAMPLES = {
   maranatha: { title: 'Maranatha (ĐK)', parts: ['Soprano', 'Alto', 'Tenor', 'Bass'] },
   'troi-cao': { title: 'Trời cao (Duy Tân)', parts: ['Bè chính', 'Bè phụ'] },
@@ -545,7 +550,7 @@ async function handleFiles(files) {
       if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) raw.push(...await pdfCanvases(f));
       else raw.push(await imageCanvas(f));
     }
-    const pages = [], canvases = [], skipped = [];
+    const pages = [], canvases = [], masks = [], skipped = [];
     for (let i = 0; i < raw.length; i++) {
       progress(`Đang tìm khuông và đầu nốt (trang ${i + 1}/${raw.length})…`, 0.05 + 0.1 * i / raw.length);
       await nextFrame();
@@ -553,6 +558,7 @@ async function handleFiles(files) {
       const q = quality(res);
       if (!q.ok) { skipped.push(`Trang ${i + 1}: ${q.reason}`); continue; }
       canvases.push(res.canvas);
+      masks.push(res.masks);
       pages.push({ src: res.canvas.toDataURL('image/jpeg', 0.9), omr: stripOmr(res), read: [], ignored: [], errors: {} });
     }
     if (!pages.length) { hideProgress(); renderSheet(); showError(skipped.join(' ') || 'Không đọc được tệp này.'); return; }
@@ -560,34 +566,26 @@ async function handleFiles(files) {
     state.canvases = canvases;
     setSong(song, 'local', { keepTempo: true });
     if (skipped.length) showError(skipped.join(' '));
-    const sample = await samplePromise;
-    if (!sample) { hideProgress(); showError(IN_CLAUDE ? 'Đã tìm thấy nốt, nhưng ở chế độ xem này trang không gọi được AI để đọc trường độ và bè.' : 'Đã tìm thấy nốt, nhưng máy chủ chưa bật AI đọc trường độ và bè (cần ANTHROPIC_API_KEY và Supabase trên Vercel).'); return; }
-    const lim = await sample.limits?.().catch(() => null);
-    if (lim && lim.images === false) { hideProgress(); showError('AI ở đây chưa nhận ảnh, nên chưa đọc được trường độ và bè.'); return; }
     const total = pages.reduce((a, p) => a + p.omr.systems.length, 0);
-    let done = 0, ctx = null;
-    outer: for (let pi = 0; pi < pages.length; pi++) {
+    progress('Đang đọc trường độ và bè…', 0.15);
+    await nextFrame();
+    // reads straight from the image on this device; the masks of a page are dropped once read
+    const steps = readSongSteps(pages, (pi) => { const m = pageMasks(canvases[pi], pages[pi].omr, masks[pi]); masks[pi] = null; return m; });
+    let results;
+    for (;;) {
+      if (ctrl.signal.aborted) break;
+      const st = steps.next();
+      if (st.done) { results = st.value; break; }
+      $('ptitle').textContent = `Đang đọc hệ khuông ${Math.min(st.value.done + 1, total)}/${total}`;
+      progress('Đang đọc trường độ và bè…', 0.15 + 0.85 * st.value.done / total);
+      await nextFrame();
+    }
+    if (!results) return;
+    for (const { pi, si, r } of results) {
       const page = pages[pi];
-      for (let si = 0; si < page.omr.systems.length; si++) {
-        $('ptitle').textContent = `Đang đọc hệ khuông ${done + 1}/${total}`;
-        progress('Đang đọc trường độ và bè…', 0.15 + 0.85 * done / total);
-        try {
-          const r = await readSystem(sample, canvases[pi], page.omr, si, ctx, { signal: ctrl.signal, onStatus: (s) => progress(s) });
-          page.read[si] = r.json;
-          page.ignored.push(...r.notNotes);
-          delete page.errors[si];
-          ctx = ctxAfter(r.json, ctx);
-        } catch (e) {
-          if (ctrl.signal.aborted || e?.name === 'AbortError') break outer;
-          page.read[si] = null;
-          page.errors[si] = aiError(e);
-          // no point trying the next systems when the AI can't be used at all right now
-          if (['not_granted', 'rate_limited', 'login', 'no_ai', 'no_db', 'server_key'].includes(e?.code)) { done++; break outer; }
-        }
-        done++;
-        song.parts = defaultParts(song);
-        rebuild(); renderSheet(); renderParts();
-      }
+      page.read[si] = r.json;
+      page.ignored.push(...r.notNotes);
+      delete page.errors[si];
     }
     song.parts = defaultParts(song);
     setSong(song, 'local', { keepTempo: true });
@@ -600,22 +598,36 @@ async function handleFiles(files) {
   }
 }
 
-async function rereadSystem(pi, si) {
-  const sample = await samplePromise;
-  if (!sample) { showError(IN_CLAUDE ? 'Ở chế độ xem này trang không gọi được AI.' : 'Máy chủ chưa bật AI đọc bản nhạc.'); return; }
+// Reads one system again: on this device (back to what the page showed, dropping edits),
+// or with AI when asked and AI is on here.
+async function rereadSystem(pi, si, { ai = false } = {}) {
   const song = state.song, page = song.pages[pi];
+  const sample = ai ? await getSample() : null;
+  if (ai && !sample) { showError(IN_CLAUDE ? 'Ở chế độ xem này trang không gọi được AI.' : 'Trang này không bật AI. Bản nhạc vẫn được đọc ngay trên máy bạn.'); return; }
   const ctrl = new AbortController();
   state.abort = ctrl;
   $('ptitle').textContent = `Đang đọc lại hệ khuông ${si + 1}`;
-  progress('Đang đọc trường độ và bè…', 0.2);
+  progress(ai ? 'AI đang đọc trường độ và bè…' : 'Đang đọc trường độ và bè…', 0.2);
   try {
-    // context from the previous system that was read
-    let ctx = null;
+    // context from the systems before it
+    let ctx = null, volta = 0;
     for (let p = 0; p <= pi; p++) for (let s = 0; s < song.pages[p].omr.systems.length; s++) {
       if (p === pi && s >= si) break;
-      if (song.pages[p].read?.[s]) ctx = ctxAfter(song.pages[p].read[s], ctx);
+      const rd = song.pages[p].read?.[s];
+      if (!rd) continue;
+      ctx = ctxAfter(rd, ctx);
+      const lastM = rd.measures?.[rd.measures.length - 1];
+      volta = lastM?.bars?.volta && !lastM.bars.repeatEnd ? lastM.bars.volta : 0;
     }
-    const r = await readSystem(sample, await pageCanvas(pi), page.omr, si, ctx, { signal: ctrl.signal, onStatus: (s) => progress(s, 0.6) });
+    const canvas = await pageCanvas(pi);
+    let r;
+    if (sample) {
+      r = await readSystem(sample, canvas, page.omr, si, ctx, { signal: ctrl.signal, onStatus: (s) => progress(s, 0.6) });
+    } else {
+      await nextFrame();
+      const lastSystem = pi === song.pages.length - 1 && si === page.omr.systems.length - 1;
+      r = rereadLocal(pageMasks(canvas, page.omr), page.omr, si, ctx && { ...ctx, volta }, { lastSystem });
+    }
     page.read[si] = r.json;
     page.ignored = [...new Set([...(page.ignored || []), ...r.notNotes])];
     if (page.errors) delete page.errors[si];
@@ -717,8 +729,13 @@ function renderEditor() {
   }
   if (ed.sel) body.appendChild(toolsFor(m));
   const rr = document.createElement('div'); rr.className = 'row'; rr.style.marginTop = '16px';
-  rr.innerHTML = '<button class="btn small" id="edReread">Nhờ AI đọc lại cả hệ khuông này</button>';
-  rr.querySelector('button').addEventListener('click', () => { $('editor').close(); rereadSystem(m.page, m.system); });
+  rr.innerHTML = '<button class="btn small" id="edReread">Đọc lại cả hệ khuông này</button>'
+    + (aiAvailable() ? ' <button class="btn small" id="edRereadAi">Nhờ AI đọc lại</button>' : '');
+  rr.querySelector('#edReread').addEventListener('click', () => {
+    if (!confirm('Đọc lại hệ khuông này từ ảnh? Những chỗ bạn đã sửa trong hệ khuông này sẽ mất.')) return;
+    $('editor').close(); rereadSystem(m.page, m.system);
+  });
+  rr.querySelector('#edRereadAi')?.addEventListener('click', () => { $('editor').close(); rereadSystem(m.page, m.system, { ai: true }); });
   body.appendChild(rr);
 }
 
