@@ -1,6 +1,6 @@
 // Song books bundled with the site: an index of songs, their lyrics for searching,
-// and one picture per page of the book. A song is read on the visitor's device
-// when it is opened, like an uploaded sheet.
+// one picture per page of the book, and the notes of each song read ahead of time
+// from the book's PDF.
 
 const BOOKS = { ls: 'kho/laudato-si/' };
 const cache = new Map();
@@ -108,6 +108,20 @@ export async function songCanvases(book, song, onPage) {
     out.push(c);
   }
   return out;
+}
+
+// The notes of a song read ahead from the book's own file (missing for a few songs:
+// those are read from the pictures on this device instead).
+const readings = new Map();
+export function songReading(book, song) {
+  if (song.nv) return Promise.resolve(null);
+  const k = book.key + '-' + song.i;
+  if (!readings.has(k)) {
+    const p = fetch(`${BOOKS[book.key]}bai/${song.i}.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    readings.set(k, p);
+    p.then((v) => { if (!v) readings.delete(k); });
+  }
+  return readings.get(k).then((v) => (v ? JSON.parse(JSON.stringify(v)) : null));
 }
 
 // Pages with words only (no staff), shown under the music.

@@ -630,7 +630,8 @@ async function readCanvases(raw, base, key, opts = {}) {
   }
 }
 
-// A song of a song book bundled with the site: its pages are read now, on this device.
+// A song of a song book bundled with the site: its notes come read ahead from the book's PDF,
+// or, for the few songs without that reading, its pages are read now, on this device.
 async function openKho(ref) {
   const m = /^([a-z]+)-(\d+)$/.exec(ref || '');
   if (!m || !kho.bookOf(m[1])) throw new Error('Đường dẫn bài hát không đúng.');
@@ -649,7 +650,27 @@ async function openKho(ref) {
     raw = await kho.songCanvases(book, s, (i, n) => progress(`Đang tải trang nhạc ${i + 1}/${n}…`, 0.02 + 0.03 * i / n));
   } catch (e) { hideProgress(); throw e; }
   const base = { title: s.t, kho: { ref, author: s.a || '', section: s.sec, page: s.n, book: book.name, star: !!s.u }, extra: kho.extraPages(book, s) };
-  await readCanvases(raw, base, 'kho', { remote: { kho: ref, mine: false, dirty: false } });
+  const remote = { kho: ref, mine: false, dirty: false };
+  // most songs come with their notes already read from the book's own file: exact, and instant
+  const pre = await kho.songReading(book, s);
+  if (pre?.pages?.length) {
+    try {
+      const pages = [], canvases = [];
+      for (const p of pre.pages) {
+        const c = raw[p.seg];
+        if (!c) continue;
+        canvases.push(c);
+        pages.push({ src: c.toDataURL('image/jpeg', 0.9), omr: p.omr, read: p.read, ignored: p.ignored || [], errors: {}, pre: p.seg });
+      }
+      const song = { ...base, tempo: player.bpm, pages, parts: [] };
+      song.parts = defaultParts(song);
+      state.canvases = canvases;
+      setSong(song, 'kho', { keepTempo: true, remote });
+      hideProgress();
+      return;
+    } catch (e) { console.warn('bundled reading not used', e); }
+  }
+  await readCanvases(raw, base, 'kho', { remote });
 }
 
 // Reads one system again: on this device (back to what the page showed, dropping edits),
@@ -672,6 +693,15 @@ async function rereadSystem(pi, si, { ai = false } = {}) {
       ctx = ctxAfter(rd, ctx);
       const lastM = rd.measures?.[rd.measures.length - 1];
       volta = lastM?.bars?.volta && !lastM.bars.repeatEnd ? lastM.bars.volta : 0;
+    }
+    const pre = !sample && Number.isInteger(page.pre) && song.kho ? await kho.songReading(await kho.loadBook(song.kho.ref.split('-')[0]), { i: song.kho.ref.split('-')[1] }) : null;
+    const prePage = pre?.pages?.find(p => p.seg === page.pre);
+    if (prePage?.read?.[si]) {
+      page.read[si] = JSON.parse(JSON.stringify(prePage.read[si]));
+      const sysHeads = new Set(page.omr.heads.filter(h => h.system === si).map(h => h.id));
+      page.ignored = [...(page.ignored || []).filter(id => !sysHeads.has(id)), ...(prePage.ignored || []).filter(id => sysHeads.has(id))];
+      if (page.errors) delete page.errors[si];
+      return;
     }
     const canvas = await pageCanvas(pi);
     let r;

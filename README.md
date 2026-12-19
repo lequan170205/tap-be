@@ -18,8 +18,9 @@ gõ tên bài, một câu hát hoặc tên tác giả để tìm, bấm vào là
   "Nhờ AI đọc lại" khi máy chủ có khoá Claude API, hoặc khi mở trang bên trong Claude.
 - **Tuyển tập có sẵn** (`public/js/kho.js`, `public/kho/laudato-si/`): `index.json` là danh sách
   bài (tên, tác giả, chủ đề, câu đầu, các đoạn trang của bài), `loi.json` là lời ca để tìm kiếm,
-  `p/0008.webp`… là ảnh từng trang sách (300 dpi). Khi mở bài, trang cắt đúng đoạn của bài từ
-  ảnh trang rồi đọc nốt ngay trên máy người dùng, như với bản nhạc tải lên.
+  `p/0008.webp`… là ảnh từng trang sách (300 dpi), `bai/<số bài>.json` là nốt của từng bài đã
+  đọc sẵn thẳng từ PDF gốc của sách (`tools/kho-pdf/`), nên mở bài là có ngay và đúng như bản in.
+  Vài bài không có tệp này thì trang đọc nốt từ ảnh ngay trên máy người dùng, như bản nhạc tải lên.
 - **Thư viện** (`public/js/cloud.js`): lưu bài và ảnh trên Supabase. Mỗi trình duyệt có một
   tài khoản ẩn danh: ai cũng xem được mọi bài, nhưng chỉ máy đã đăng mới sửa hoặc xoá được bài đó.
 

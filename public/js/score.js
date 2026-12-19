@@ -58,11 +58,13 @@ export function flatten(song) {
         const prev = lastStaves?.[Math.min(k, (lastStaves?.length || 1) - 1)] || {};
         return { clef: own.clef || prev.clef || 'G', key: Number.isFinite(own.key) ? own.key : (prev.key ?? 0) };
       });
-      const time = sys.time || lastTime;
-      lastStaves = staves; lastTime = time;
+      let time = sys.time || lastTime;
+      lastStaves = staves;
       (sys.measures || []).forEach((m, mi) => {
+        if (m.time) time = m.time; // a time change inside the system
         out.push({ page: pi, system: si, mIndex: mi, staffIdx, staves, time, bars: m.bars || {}, text: m.text || '', raw: m, heads });
       });
+      lastTime = time;
     });
   });
   // guess the time signature if never printed: most common measure length
@@ -156,7 +158,9 @@ function checkMeasure(m, info, idx, all) {
       const first = idx === 0, last = idx === all.length - 1;
       const prev = all[idx - 1], next = all[idx + 1];
       const boundary = first || last || m.bars.end || m.bars.repeatEnd || m.bars.repeatStart || m.text ||
-        (prev && (prev.bars.end || prev.bars.repeatEnd)) || (next && (next.bars.repeatStart || next.bars.volta !== m.bars.volta));
+        (prev && (prev.bars.end || prev.bars.repeatEnd)) || (next && (next.bars.repeatStart || next.bars.volta !== m.bars.volta)) ||
+        // a section ending on part of a measure, with the next one starting on the rest of it
+        [prev, next].some(o => o && o.len < expected - 1e-6 && Math.abs(o.len + max - expected) < 1e-6);
       if (!boundary) problems.push(`Thiếu nhịp: ${fmtBeats(max)} trong khi nhịp ${m.time} là ${fmtBeats(expected)}`);
     }
   }
@@ -274,11 +278,15 @@ export function defaultParts(song) {
   if (maxStaves === 2 && twoVoices(0) && twoVoices(1)) {
     return [['Soprano', 0, 'upper'], ['Alto', 0, 'lower'], ['Tenor', 1, 'upper'], ['Bass', 1, 'lower']].map(([name, k, w]) => ({ name, from: [[k, w]] }));
   }
+  // a melody staff with a low staff under it (choir or organ): name the parts by what they sing
+  const names = maxStaves === 1 ? [['Bè chính', 'Bè phụ', 'Giai điệu']]
+    : maxStaves === 2 ? [['Bè chính', 'Bè phụ', 'Bè chính'], ['Tenor', 'Bass', 'Bè trầm']] : [];
   for (let k = 0; k < maxStaves; k++) {
+    const [up, low, one] = names[k] || [`Khuông ${k + 1} – trên`, `Khuông ${k + 1} – dưới`, `Khuông ${k + 1}`];
     if (twoVoices(k)) {
-      parts.push({ name: maxStaves === 1 ? 'Bè chính' : `Khuông ${k + 1} – trên`, from: [[k, 'upper']] });
-      parts.push({ name: maxStaves === 1 ? 'Bè phụ' : `Khuông ${k + 1} – dưới`, from: [[k, 'lower']] });
-    } else parts.push({ name: maxStaves === 1 ? 'Giai điệu' : `Khuông ${k + 1}`, from: [[k, 'upper']] });
+      parts.push({ name: up, from: [[k, 'upper']] });
+      parts.push({ name: low, from: [[k, 'lower']] });
+    } else parts.push({ name: one, from: [[k, 'upper']] });
   }
   return parts;
 }
