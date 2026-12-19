@@ -351,13 +351,27 @@ export function analyze(canvas) {
       if (si < 0 || clefZone(si, gq.cx)) continue;
       const pos = (staves[si].bottom - gq.cy) / (sp / 2);
       const off = Math.abs(pos - Math.round(pos));
-      const ok = off <= 0.15 && ang >= 8 && ang <= 48 && (ratio >= 5 || (ratio >= 2.8 && off <= 0.08));
+      // a bold head's slit sits a little off its centre: a very thin slit may be further off
+      let ok = ang >= 8 && ang <= 48 && (off <= 0.15 && (ratio >= 5 || (ratio >= 2.8 && off <= 0.08)) || off <= 0.25 && ratio >= 7);
+      // whole notes of some fonts: a wider hole leaning back, inside thick walls
+      if (!ok && ang >= 95 && ang <= 140 && ratio >= 1.6 && ratio <= 4 && off <= 0.15 && w >= 0.5 * sp && h >= 0.6 * sp) {
+        const y = Math.round(gq.cy + (staves[si].lines.some(ly => Math.abs(ly - gq.cy) < 2) ? 0.25 * sp : 0));
+        let a = xmin - 1, b = xmax + 1;
+        while (a > 0 && C[y * W + a] && xmin - a < sp) a--;
+        while (b < W - 1 && C[y * W + b] && b - xmax < sp) b++;
+        const left = xmin - 1 - a, right = b - xmax - 1, outer = b - a - 1;
+        ok = left >= 0.15 * sp && right >= 0.15 * sp && outer >= 1.3 * sp && outer <= 2.4 * sp;
+      }
       if (!ok) continue;
       if (hollow.some(o => Math.abs(o.x - gq.cx) < 0.4 * sp && Math.abs(o.y - gq.cy) < 0.4 * sp)) continue;
       hollow.push({ kind: 'hollow', x: gq.cx, y: gq.cy, x0: Math.round(gq.cx - 0.6 * sp), x1: Math.round(gq.cx + 0.6 * sp), staff: si });
     }
   }
-  heads.push(...hollow);
+  // the white gap between two filled heads a third apart (closed by their stem) is not a head
+  const filledHeads = heads.slice();
+  const squeezed = (o) => [-1, 1].every(side => filledHeads.some(f => f.staff === o.staff && side * (f.y - o.y) >= 0.25 * sp && side * (f.y - o.y) < 0.7 * sp &&
+    Math.min(f.x1, o.x1) - Math.max(f.x0, o.x0) > 0.5 * sp));
+  heads.push(...hollow.filter(o => !squeezed(o)));
 
   // attributes: pitch step, stem direction, augmentation dot
   const ink = (x, y) => x >= 0 && y >= 0 && x < W && y < H && B[y * W + x];

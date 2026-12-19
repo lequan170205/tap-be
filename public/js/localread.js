@@ -404,13 +404,99 @@ export function readSystemLocal(mk, omr, sysIdx, ctx = null, opts = {}) {
     g.base = q;
   }
 
+  // ---- triplets: a "3" over or under three equal notes ----
+  const tupComps = new Set();
+  function isThree(c, s) {
+    if (c.h < 0.8 * sp || c.h > 2.0 * sp || c.w < 0.55 * sp || c.w > 1.5 * sp || c.h < 1.05 * c.w) return false;
+    if (holes(c) > 0) return false;
+    // a number touching a staff line lost the part lying on it: put the line rows back
+    const onLine = (y) => s.lines.some(ly => Math.abs(y - ly) <= (s.thick || 2) / 2 + 1);
+    let ya = c.y0, yb = c.y1;
+    const inkRow = (y) => { for (let x = c.x0; x <= c.x1; x++) if (inB(x, y)) return true; return false; };
+    while (onLine(yb + 1) && inkRow(yb + 1) && yb - c.y1 < sp / 2) yb++;
+    while (onLine(ya - 1) && inkRow(ya - 1) && c.y0 - ya < sp / 2) ya--;
+    const h = yb - ya + 1;
+    if (h > 2.0 * sp || h < 1.05 * c.w) return false;
+    const lx = [], rx = [];
+    for (let y = ya; y <= yb; y++) {
+      const line = onLine(y);
+      let a = -1, b = -1;
+      for (let x = c.x0; x <= c.x1; x++) if (line ? inB(x, y) : lab[y * W + x] === c.id) { if (a < 0) a = x; b = x; }
+      lx.push(a < 0 ? 1 : (a - c.x0) / c.w); rx.push(b < 0 ? 0 : (b - c.x0 + 1) / c.w);
+    }
+    const rows = (f0, f1) => { const o = []; for (let i = R(f0 * (h - 1)); i <= R(f1 * (h - 1)); i++) o.push(i); return o; };
+    // the right side is closed all the way down, the left side is open above and below
+    // the middle arm, and the top and bottom arms reach back to the left
+    const body = rows(0.1, 0.9);
+    if (body.filter(i => rx[i] >= 0.65).length < 0.85 * body.length) return false;
+    if (!rows(0.15, 0.5).some(i => lx[i] >= 0.4) || !rows(0.5, 0.85).some(i => lx[i] >= 0.4)) return false;
+    if (!rows(0, 0.3).some(i => lx[i] <= 0.35) || !rows(0.7, 1).some(i => lx[i] <= 0.35)) return false;
+    // the bottom is a wide curve (not the foot of a 7), and the right side bulges out
+    // again below its waist
+    if (!rows(0.75, 1).some(i => rx[i] - lx[i] >= 0.5)) return false;
+    return Math.max(...rows(0.6, 0.9).map(i => rx[i])) >= Math.min(...rows(0.35, 0.6).map(i => rx[i])) + 0.04;
+  }
+  staves.forEach((s, k) => {
+    const si = staffIds[k];
+    const gs = groups.filter(g => g.staff === si && g.stem && !g.heads.some(h => h.kind === 'hollow')).sort((a, b) => a.x - b.x);
+    for (let i = 1; i < comps.length; i++) {
+      const c = comps[i];
+      if (c.x0 < headerEnd || headComps.has(c.id)) continue;
+      const cx = (c.x0 + c.x1) / 2, cy = (c.y0 + c.y1) / 2;
+      if (cy < s.top - 5 * sp || cy > s.bottom + 5 * sp || !isThree(c, s)) continue;
+      // the middle one of three equal notes in one part stands under (or over) the number
+      const near = gs.filter(g => Math.abs(g.x - cx) < 1.3 * sp).sort((a, b) => Math.abs(a.x - cx) - Math.abs(b.x - cx))[0];
+      if (!near) continue;
+      const line = gs.filter(g => g.dir === near.dir);
+      const m = line.indexOf(near);
+      if (m < 1 || m > line.length - 2) continue;
+      const trio = line.slice(m - 1, m + 2);
+      if (trio.some(g => g.base !== near.base || g.dot || g.tup) || trio[2].x - trio[0].x > 16 * sp) continue;
+      if (Math.abs(cx - (trio[0].x + trio[2].x) / 2) > 0.25 * (trio[2].x - trio[0].x) + sp) continue;
+      if (bars.some(b => b.a > trio[0].x && b.a < trio[2].x)) continue;
+      // close to them: not a verse number or a chord name
+      const ys = trio.flatMap(g => [...g.heads.map(h => h.y), g.stem.tip]);
+      if (cy < Math.min(...ys) - 3.2 * sp || cy > Math.max(...ys) + 3.2 * sp) continue;
+      for (const g of trio) g.tup = true;
+      tupComps.add(c.id);
+    }
+  });
+  // three eighths beamed on their own may be a triplet whose "3" touches the beam:
+  // they are marked here, and settleTime() makes them triplets if the measure needs it
+  const linked = (a, b) => {
+    for (const t of [0.3, 0.5, 0.7]) {
+      const x = R(a.stem.x + t * (b.stem.x - a.stem.x)), y = R(a.stem.tip + t * (b.stem.tip - a.stem.tip));
+      let hit = false;
+      for (let d = -R(0.6 * sp); d <= R(0.6 * sp) && !hit; d++) { let n = 0; while (n < sp && inC(x, y + d + n)) n++; if (n >= 0.3 * sp) hit = true; }
+      if (!hit) return false;
+    }
+    return true;
+  };
+  let runId = 0;
+  staves.forEach((s, k) => {
+    for (const dir of ['up', 'down']) {
+      const all = groups.filter(g => g.staff === staffIds[k] && g.dir === dir && g.stem && g.x > headerEnd).sort((a, b) => a.x - b.x);
+      let run = [];
+      const flush = () => {
+        if (run.length === 3 && run.every(g => g.base === 0.5 && !g.dot && !g.tup)) { runId++; for (const g of run) g.cand3 = `${sysIdx}.${runId}`; }
+        run = [];
+      };
+      for (const g of all) {
+        const last = run[run.length - 1];
+        if (last && !(linked(last, g) && !bars.some(b => b.a > last.x && b.a < g.x))) flush();
+        run.push(g);
+      }
+      flush();
+    }
+  });
+
   // ---- printed accidentals in front of heads ----
   const accOf = new Map();
   for (const h of live) {
     const seen = new Set(), pieces = [];
     for (let y = R(h.y - 1.8 * sp); y <= R(h.y + 1.8 * sp); y += 2) for (let x = R(h.x0 - 2.6 * sp); x <= R(h.x0 - 0.05 * sp); x += 2) {
       const id = compAt(x, y);
-      if (!id || seen.has(id) || headComps.has(id)) continue;
+      if (!id || seen.has(id) || headComps.has(id) || tupComps.has(id)) continue;
       seen.add(id);
       const c = comps[id];
       if (c.x0 < headerEnd || c.x1 > h.x0 + 0.15 * sp || c.x0 < h.x0 - 3.2 * sp || c.h > 4 * sp) continue;
@@ -443,7 +529,7 @@ export function readSystemLocal(mk, omr, sysIdx, ctx = null, opts = {}) {
       const cy = (c.y0 + c.y1) / 2;
       if (cy < s.top - 1.2 * sp || cy > s.bottom + 1.2 * sp) continue;
       if (c.h < 0.28 * sp || c.h > 3.8 * sp || c.w < 0.45 * sp || c.w > 1.9 * sp) continue;
-      if (headComps.has(c.id)) continue;
+      if (headComps.has(c.id) || tupComps.has(c.id)) continue;
       if (bars.some(b => c.x1 > b.a - 0.4 * sp && c.x0 < b.b + 0.4 * sp)) continue;
       if (live.some(h => h.x1 > c.x0 - 0.5 * sp && h.x0 < c.x1 + 0.5 * sp && h.y + 0.5 * sp > c.y0 && h.y - 0.5 * sp < c.y1)) continue;
       if (stems.some(st => st.x >= c.x0 - 1 && st.x <= c.x1 + 1 && Math.min(st.tip, ...st.heads.map(h => h.y)) < c.y0 && Math.max(st.tip, ...st.heads.map(h => h.y)) > c.y1)) continue;
@@ -572,6 +658,8 @@ export function readSystemLocal(mk, omr, sysIdx, ctx = null, opts = {}) {
     const ev = (hs, g) => {
       const e = { n: hs.map(h => h.id), ...durOf(g.base) };
       if (g.dot) e.dot = 1;
+      if (g.tup) e.tup = [3, 2];
+      else if (g.cand3) e._cand3 = g.cand3;
       if (!e.d) Object.assign(e, { d: '4' });
       const acc = {};
       for (const h of hs) if (accOf.has(h.id)) acc[h.id] = accOf.get(h.id);
@@ -601,7 +689,7 @@ export function readSystemLocal(mk, omr, sysIdx, ctx = null, opts = {}) {
         }
         for (const g of nones) for (const h of g.heads) (h.y < (Math.min(...uh.map(o => o.y)) + Math.max(...dh.map(o => o.y))) / 2 ? uh : dh).push(h);
         uh.sort((a, b) => a.y - b.y); dh.sort((a, b) => a.y - b.y);
-        if (uh.length === 1 && dh.length === 1 && uh[0] === dh[0] && ups[0].q === downs[0].q && ups[0].dot === downs[0].dot) push('both', ev(uh, ups[0]));
+        if (uh.length === 1 && dh.length === 1 && uh[0] === dh[0] && ups[0].q === downs[0].q && ups[0].dot === downs[0].dot && !ups[0].tup === !downs[0].tup) push('both', ev(uh, ups[0]));
         else { push('U', ev(uh, ups[0])); push('L', ev(dh, downs[0])); }
         continue;
       }
@@ -631,7 +719,8 @@ export function readSystemLocal(mk, omr, sysIdx, ctx = null, opts = {}) {
 
   // ---- ties: an arc from a note to the next note of the same part on the same line/space ----
   function arcBetween(h1, xEnd, h2) {
-    const xa = R(h1.x1 + 0.1 * sp), xb = R(xEnd - 0.1 * sp);
+    // after a dotted note the tie starts past the dot
+    const xa = R(h1.x1 + (hasDot(h1) ? 0.9 : 0.1) * sp), xb = R(xEnd - 0.1 * sp);
     if (xb - xa < 0.6 * sp) return false;
     // ties start and end a little away from the heads: judge the middle part
     const pad = xb - xa > 3 * sp ? 0.8 * sp : (xb - xa) * 0.2;
@@ -704,8 +793,10 @@ export function readSystemLocal(mk, omr, sysIdx, ctx = null, opts = {}) {
   // ---- clean output ----
   const used = new Set();
   const clean = (e) => {
-    const { _heads, _rest, ...o } = e;
+    const { _heads, _rest, _cand3, ...o } = e;
     for (const id of o.n || []) used.add(id);
+    // kept out of the saved song (not enumerable): only settleTime() reads it
+    if (_cand3) Object.defineProperty(o, 'cand3', { value: _cand3, enumerable: false });
     return o;
   };
   const outMeasures = measures.map(m => {
@@ -782,18 +873,37 @@ function unifyKey(r, ctx) {
 // to know where a signature stands); 3 beats count as 6/8 when the rhythm falls in two halves.
 // known: a time signature already known from earlier systems.
 export function settleTime(rs, known) {
-  const totals = [];
+  const lineTotal = (l) => l.reduce((a, e) => a + evLen(e), 0);
+  // beamed threes that may be triplets (see readSystemLocal), one id each
+  const runsOf = (l) => {
+    const ids = [];
+    for (let i = 0; i + 2 < l.length; i++) {
+      const c = l[i].cand3;
+      if (c && l[i + 1].cand3 === c && l[i + 2].cand3 === c && !ids.includes(c)) ids.push(c);
+    }
+    return ids;
+  };
+  // a line's length, taking those threes as triplets when that makes it come out whole
+  const fitTotal = (l) => {
+    const raw = lineTotal(l), n = runsOf(l).length;
+    if (Math.abs(raw - Math.round(raw)) < EPS) return raw;
+    for (let j = 1; j <= n; j++) { const v = raw - 0.5 * j; if (Math.abs(v - Math.round(v)) < EPS) return v; }
+    return raw;
+  };
+  // each line of each measure votes for its length (most lines are read right even
+  // where one part of the measure is not)
+  const votes = [];
   let compound = 0, simple = 0;
-  rs.forEach((r) => r.json.measures.forEach((m, i) => {
+  rs.forEach((r) => r.json.measures.forEach((m) => {
     if (m.bars?.volta || m.bars?.end || m.bars?.repeatEnd) return;
     const anyRestWhole = m.staves.some(st => [st.upper, st.lower].some(l => Array.isArray(l) && l.some(e => e.r && e.d === '1')));
     if (anyRestWhole) return;
-    const lines = m.staves.flatMap(st => [st.upper, st.lower === 'same' ? st.upper : st.lower]);
-    const t = Math.max(...lines.map(l => l.reduce((a, e) => a + evLen(e), 0)));
-    totals.push(t);
+    const lines = m.staves.flatMap(st => st.lower === 'same' ? [st.upper] : [st.upper, st.lower]);
+    votes.push(lines.map(l => Math.round(fitTotal(l) * 1e6) / 1e6));
     // in 6/8 the second beat starts half way through; in 3/4 the beats fall on 1 and 2
     // (quarters on beats 2 or 3, halves on beats: 3/4; quarters or dotted quarters half way: 6/8)
-    if (Math.abs(t - 3) < EPS) for (const l of lines) {
+    for (const l of lines) {
+      if (Math.abs(lineTotal(l) - 3) > EPS) continue;
       let x = 0;
       for (const e of l) {
         const on = Math.round(x * 4), len = evLen(e);
@@ -811,7 +921,7 @@ export function settleTime(rs, known) {
   if (!time) {
     const count = {};
     // the first and the last measure are often incomplete: count the others twice
-    totals.forEach((t, i) => { const w = i === 0 || i === totals.length - 1 ? 1 : 2; count[t] = (count[t] || 0) + w; });
+    votes.forEach((ts, i) => { const w = (i === 0 || i === votes.length - 1 ? 1 : 2) / ts.length; for (const t of ts) count[t] = (count[t] || 0) + w; });
     const best = Object.entries(count).sort((a, b) => b[1] - a[1])[0];
     const q = best ? +best[0] : 4;
     if (Number.isInteger(q) && !(q === 3 && compound > simple)) time = `${q}/4`;
@@ -819,6 +929,15 @@ export function settleTime(rs, known) {
     if (q > 12 || q <= 0) time = '4/4';
   }
   const len = timeLen(time);
+  // make those threes triplets where exactly that fills an overfull measure (not in x/8)
+  if (len && !/\/8$/.test(time)) for (const r of rs) for (const m of r.json.measures) for (const st of m.staves) for (const which of ['upper', 'lower']) {
+    const l = st[which];
+    if (!Array.isArray(l)) continue;
+    const ids = runsOf(l);
+    if (!ids.length) continue;
+    const over = lineTotal(l) - len, k = Math.round(over / 0.5);
+    if (k >= 1 && k === ids.length && Math.abs(over - 0.5 * k) < EPS) for (const e of l) if (ids.includes(e.cand3)) e.tup = [3, 2];
+  }
   let first = true;
   for (const r of rs) {
     if (r.timeInfo || (first && !known)) r.json.time = time;
