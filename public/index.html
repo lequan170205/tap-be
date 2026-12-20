@@ -33,11 +33,12 @@ h1{font-size:32px;line-height:1.05;margin:0;font-weight:700;letter-spacing:-.01e
 .btn:hover{border-color:var(--accent)}
 header .btn{background:#fff;color:var(--wine);border-color:#fff}
 header .btn.ghost{background:transparent;color:#fff;border-color:rgba(255,255,255,.55)}
+#libBtn{gap:4px;padding-left:10px;flex:none}
 .btn.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .btn.small{min-height:36px;padding:0 10px;font-size:14px}
-main{max-width:1400px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr) 360px;grid-template-areas:"sheet parts" "sheet practice" "sheet check" "sheet .";grid-template-rows:auto auto auto 1fr;gap:14px 20px;padding:16px clamp(10px,2vw,24px) 120px;align-items:start}
-#partsPanel{grid-area:parts}#practicePanel{grid-area:practice}#checkPanel{grid-area:check}
-@media(max-width:960px){main{grid-template-columns:minmax(0,1fr);grid-template-areas:"parts" "sheet" "practice" "check";grid-template-rows:none}}
+main{max-width:1400px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr) 360px;grid-template-areas:"sheet parts" "sheet practice" "sheet check" "sheet .";grid-template-rows:auto auto auto 1fr;gap:14px 20px;padding:16px clamp(10px,2vw,24px) calc(var(--fh,150px) + 24px);align-items:start}
+#partsPanel{grid-area:parts;scroll-margin-top:12px}#practicePanel{grid-area:practice}#checkPanel{grid-area:check}
+@media(max-width:960px){main{grid-template-columns:minmax(0,1fr);grid-template-areas:"sheet" "parts" "practice" "check";grid-template-rows:none}}
 #sheet{grid-area:sheet;display:flex;flex-direction:column;gap:14px}
 .page{position:relative;background:#fff;border-radius:6px;box-shadow:0 1px 0 var(--line),0 0 0 1px var(--line);overflow:hidden}
 .page img{display:block;width:100%;height:auto;user-select:none;-webkit-user-drag:none}
@@ -63,8 +64,11 @@ main{max-width:1400px;margin:0 auto;display:grid;grid-template-columns:minmax(0,
 .seg button[aria-pressed=true]{border-color:currentColor;box-shadow:inset 0 0 0 1px currentColor}
 .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px}
 .row label{font-size:15px}
+.chk{display:inline-flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
+input[type=checkbox]{width:22px;height:22px;margin:0;accent-color:var(--accent);flex:none}
+.hint{font-size:14px;color:var(--mute);margin:-6px 0 0}
 .row input[type=range]{flex:1 1 120px;accent-color:var(--accent);min-height:30px}
-details.panel>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;min-height:32px;border-radius:8px}
+details.panel>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;min-height:44px;border-radius:8px}
 details.panel>summary::-webkit-details-marker{display:none}
 details.panel>summary h2{margin:0}
 details.panel>summary .sumv{color:var(--mute);font-size:14px;flex:1;text-align:right}
@@ -74,11 +78,11 @@ details.panel[open]>summary{margin-bottom:4px}
 .mixhead{font-size:15px;font-weight:700;margin:16px 0 0;padding-top:12px;border-top:1px solid var(--line)}
 .prt{display:grid;grid-template-columns:14px minmax(96px,1.1fr) minmax(70px,1fr) 2.6em 54px;gap:8px;align-items:center;margin-top:6px}
 .prt .dot{width:14px;height:14px;border-radius:50%}
-.prt input[type=text]{border:1px solid transparent;background:transparent;border-radius:6px;padding:6px;font-weight:600;font-size:16px}
+.prt input[type=text]{border:1px solid transparent;background:transparent;border-radius:6px;padding:0 6px;min-height:44px;font-weight:600;font-size:16px}
 .prt input[type=text]:hover,.prt input[type=text]:focus{border-color:var(--line);background:var(--bg)}
 .prt input[type=range]{accent-color:var(--accent);min-height:36px;width:100%}
 .prt .pv{font-size:13px;color:var(--mute);text-align:right;font-variant-numeric:tabular-nums}
-.prt .btn{padding:0;min-height:36px;width:54px}
+.prt .btn{padding:0;min-height:44px;width:54px}
 .prt.muted input[type=text]{opacity:.5;text-decoration:line-through}
 .note{font-size:14px;color:var(--mute);margin:8px 0 0}
 .stat{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:15px}
@@ -86,15 +90,34 @@ details.panel[open]>summary{margin-bottom:4px}
 #issues{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:6px;max-height:280px;overflow:auto}
 #issues li button{width:100%;text-align:left;background:var(--bg);border:1px solid var(--line);border-left:4px solid var(--bad);border-radius:8px;padding:8px 10px;font-size:14px}
 #issues li.ok{color:var(--accent);font-weight:600;font-size:15px}
-footer{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--line);box-shadow:0 -6px 20px rgba(0,0,0,.06);padding:10px clamp(10px,2vw,24px) calc(10px + env(safe-area-inset-bottom));z-index:5}
-.frow{max-width:1400px;margin:0 auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-#playBtn{width:56px;height:56px;border-radius:50%;border:0;background:var(--wine);color:#fff;display:grid;place-items:center}
-#playBtn svg{width:24px;height:24px}
-#pos{font-variant-numeric:tabular-nums;font-weight:600;min-width:120px;line-height:1.2}
+footer{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--line);box-shadow:0 -6px 24px rgba(0,0,0,.08);padding:8px max(12px,env(safe-area-inset-right,0px)) calc(8px + env(safe-area-inset-bottom,0px)) max(12px,env(safe-area-inset-left,0px));z-index:5}
+.frow{max-width:1400px;margin:0 auto;display:grid;grid-template-columns:auto auto minmax(0,1fr) auto auto;grid-template-areas:"voices voices voices voices voices" "play stop seek tempo loop" "note note note note note";align-items:center;gap:6px 12px}
+.voices{grid-area:voices;display:flex;align-items:center;gap:12px}
+.vhead{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.vscroll{flex:1;overflow-x:auto;scrollbar-width:none;padding:2px}
+.vscroll::-webkit-scrollbar{display:none}
+.vlbl{font-size:15px;font-weight:600;color:var(--mute)}
+footer .seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(max-content,1fr);gap:6px;max-width:720px}
+footer .seg button{min-height:44px;white-space:nowrap;justify-content:center;border-width:1px;color:var(--ink);box-shadow:inset 0 -4px 0 var(--c,var(--wine))}
+footer .seg button[aria-pressed=true]{border:2px solid var(--c,var(--wine));background:color-mix(in srgb,var(--c,var(--wine)) 14%,var(--bg));box-shadow:none}
+.link{border:0;background:none;color:var(--accent);font-weight:600;font-size:14px;display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 4px}
+.seekbox{grid-area:seek;display:flex;align-items:center;gap:12px}
+#seek{flex:1;accent-color:var(--wine2);min-height:36px;margin:0}
+#playBtn{grid-area:play;width:56px;height:56px;border-radius:50%;border:0;background:var(--wine);color:#fff;display:grid;place-items:center;box-shadow:0 4px 14px rgba(116,23,47,.35)}
+#playBtn svg{width:26px;height:26px}
+#stopBtn{grid-area:stop}
+#pos{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap;line-height:1.2}
 #pos small{font-size:inherit;font-weight:inherit}
-.tempo{display:flex;align-items:center;gap:6px}
-.tempo b{min-width:3.2em;text-align:center;font-variant-numeric:tabular-nums}
-.sq{width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-size:20px;font-weight:600}
+.tempo{grid-area:tempo;display:flex;align-items:center;gap:4px}
+.tv{display:flex;flex-direction:column;align-items:center;min-width:4.2em;line-height:1.1}
+.tv b{font-size:19px;font-variant-numeric:tabular-nums}
+.tv small{font-size:12px;color:var(--mute)}
+#loopBtn{grid-area:loop}
+#loopNote{grid-area:note;margin:0;font-weight:600;color:var(--accent)}
+#loopNote:empty{display:none}
+.sq{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--bg);font-size:22px;font-weight:600;display:grid;place-items:center;padding:0;flex:none}
+#mixBtn{display:none}
+@media(max-width:960px){.voices{display:block}#mixBtn{display:inline-flex}.vhead{margin:-6px 0 0}}
 .spacer{flex:1}
 #progress{position:fixed;inset:0;background:rgba(20,10,15,.55);display:grid;place-items:center;z-index:20;padding:16px}
 #progress[hidden]{display:none}
@@ -124,10 +147,11 @@ dialog::backdrop{background:rgba(20,10,15,.5)}
 .err{background:var(--bad-soft);border:1px solid var(--bad);color:var(--ink);border-radius:10px;padding:10px 12px;font-size:15px;margin:0}
 /* library */
 #library{max-width:1400px;margin:0 auto;padding:18px clamp(12px,2vw,24px) 40px}
-.libhead{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
-.libhead h2{margin:0;font-size:24px;flex:1 1 auto}
-#libSearch{flex:0 1 320px;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--bg)}
-.libintro{max-width:60ch}
+.libhead h2{margin:0;font-size:26px;line-height:1.15}
+.libintro{max-width:60ch;margin-top:6px}
+.searchbar{position:sticky;top:0;z-index:4;background:var(--bg);padding:12px 0 10px;margin-bottom:4px}
+#libSearch{width:100%;max-width:640px;min-height:52px;border:2px solid var(--line);border-radius:14px;padding:0 14px 0 46px;font-size:17px;background:var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a7a82' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='M15.5 15.5L20 20'/%3E%3C/svg%3E") no-repeat 14px center/22px}
+#libSearch:focus{border-color:var(--accent);outline:none;box-shadow:0 0 0 3px var(--accent-soft)}
 .libsub{font-size:17px;margin:22px 0 10px}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
 .card{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--panel);text-align:left;padding:0;color:inherit;text-decoration:none}
@@ -144,10 +168,10 @@ dialog::backdrop{background:rgba(20,10,15,.5)}
 .bookhead .note{margin:0}
 .bookchips{display:flex;flex-wrap:wrap;gap:6px;padding:2px 0 8px}
 @media(max-width:600px){.bookchips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;margin:0 -12px;padding:2px 12px 8px}}
-.bchip{flex:0 0 auto;min-height:36px;border:1px solid var(--line);border-radius:99px;padding:0 12px;background:var(--panel);color:inherit;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.bchip{flex:0 0 auto;min-height:40px;border:1px solid var(--line);border-radius:99px;padding:0 12px;background:var(--panel);color:inherit;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
 .bchip[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
 .songlist{list-style:none;margin:4px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:8px}
-.songlist a{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:inherit;text-decoration:none;min-height:44px}
+.songlist a{display:flex;flex-direction:column;gap:2px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:inherit;text-decoration:none;min-height:44px}
 .songlist a:hover,.songlist a:focus-visible{border-color:var(--accent)}
 .songlist .st{display:flex;gap:8px;align-items:baseline}
 .songlist .st b{font-size:16px;flex:1 1 auto}
@@ -155,46 +179,73 @@ dialog::backdrop{background:rgba(20,10,15,.5)}
 .songlist .sm2{font-size:14px;color:var(--mute)}
 .songlist .fl{font-size:14px;font-style:italic;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .songlist li.note{grid-column:1/-1}
-.songmeta{margin:0 0 10px;font-size:15px;color:var(--mute)}
+.songmeta{margin:0;font-size:14px;color:var(--mute)}
 .page.extra img{display:block;width:100%;height:auto}
-body[data-view=library] main,body[data-view=library] footer,body[data-view=library] .songrow{display:none}
+body[data-view=library] main,body[data-view=library] footer,body[data-view=library] .songrow,body[data-view=library] #libBtn{display:none}
 body[data-view=library] #library{display:block}
 body[data-view=practice] #library{display:none}
 .sm{display:none}
 .fld{display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:15px;margin-top:12px}
 .fld input{min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;font-weight:400;background:var(--bg)}
 .dfoot{border-bottom:0;border-top:1px solid var(--line)}
-.toast{position:fixed;left:50%;bottom:110px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;z-index:30;font-weight:600;max-width:90vw;box-shadow:0 8px 30px rgba(0,0,0,.25)}
+.toast{position:fixed;left:50%;bottom:calc(var(--fh,0px) + 16px);transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;z-index:30;font-weight:600;max-width:90vw;box-shadow:0 8px 30px rgba(0,0,0,.25)}
+@media(min-width:961px){footer .vlbl{font-size:15px}}
 @media(max-width:600px){
-  h1{font-size:22px}
-  header{padding:8px 10px}
-  .hrow{gap:8px;flex-wrap:wrap}
-  h1{flex:1 1 auto}
+  h1{font-size:22px;flex:1 1 auto}
+  header{padding:8px 12px}
+  .hrow{gap:8px}
   .hbtns{flex-wrap:nowrap;gap:6px}
-  header .btn{min-height:40px;padding:0 10px;font-size:14px;white-space:nowrap}
+  header .btn{min-height:44px;padding:0 12px;font-size:15px;white-space:nowrap}
   .lg{display:none}.sm{display:inline}
   .songrow{order:3;flex-basis:100%}
-  #songTitle{font-size:16px;padding:6px 8px;min-height:40px}
-  main{padding:10px 10px 150px;gap:10px}
-  .panel{padding:12px}
-  .seg button{min-height:40px;padding:0 11px;font-size:14px}
-  .prt{grid-template-columns:12px minmax(60px,1fr) minmax(70px,1.2fr) 50px;gap:6px}
+  #songTitle{font-size:17px;padding:6px 8px;min-height:44px;text-overflow:ellipsis}
+  /* a song on the website: one row with back, title and share */
+  body:not(.web) h1{display:none}
+  body:not(.web) .hbtns{flex:1 1 auto}
+  body.web[data-view=practice] .hrow{flex-wrap:nowrap}
+  body.web[data-view=practice] h1,body.web[data-view=practice] label[for=file]{display:none}
+  body.web[data-view=practice] .hbtns{order:-1}
+  body.web[data-view=practice] .songrow{order:0;flex:1 1 auto}
+  body.web[data-view=practice] #libBtn{width:44px;padding:0}
+  body.web[data-view=practice] .lbtxt{display:none}
+  main{padding:10px 10px calc(var(--fh,190px) + 16px);gap:12px}
+  .panel{padding:14px}
+  .seg button{min-height:44px;padding:0 14px;font-size:15px}
+  .prt{grid-template-columns:12px minmax(60px,1fr) minmax(70px,1.2fr) 54px;gap:8px}
   .prt .pv{display:none}
-  .prt .btn{width:50px}
-  #pos{min-width:0;font-size:15px;flex:1;display:flex;flex-direction:column}
-  #pos small{font-size:12px;color:var(--mute);font-weight:500}
-  footer{padding:8px 10px calc(8px + env(safe-area-inset-bottom))}
-  footer .opt{display:none}
-  .frow{gap:6px;flex-wrap:nowrap}
-  #playBtn{width:52px;height:52px;flex:none}
-  .sq{width:40px;height:40px;flex:none}
-  .tempo{gap:2px}.tempo b{min-width:2.4em}
-  #loopBtn{padding:0 10px}
-  .spacer{display:none}
+  .btn.small{min-height:44px;padding:0 14px}
+  footer{padding-top:6px}
+  .frow{grid-template-columns:auto auto minmax(0,1fr) auto auto;grid-template-areas:"voices voices voices voices voices" "seek seek seek seek seek" "play stop . tempo loop" "note note note note note";gap:4px 8px}
+  .vlbl{font-size:14px}
+  footer .seg button{min-height:42px;padding:0 9px;font-size:15px}
+  footer .seg .dot{display:none}
+  #pos{font-size:14px;min-width:3.8em}
+  #pos small{display:none}
+  #seek{min-height:32px}
+  #playBtn{width:54px;height:54px}
+  .tempo{gap:2px}.tv{min-width:3.6em}
+  #loopBtn{padding:0 12px;min-height:44px}
   .card .thumb{height:96px}
   .cards{grid-template-columns:1fr;gap:10px}
+  .songlist{grid-template-columns:minmax(0,1fr)}
+  #bookMore,#libMore{width:100%}
+  .searchbar{margin:0 -12px;padding:10px 12px}
+  #library{padding-top:14px}
+  .libhead h2{font-size:24px}
+  dialog{max-width:100%;width:100%;margin:auto 0 0;border-radius:18px 18px 0 0;max-height:94dvh}
+  .dbody{max-height:calc(94dvh - 140px)}
+  .dhead{padding:12px 14px}
 }
-@media(max-width:360px){#stopBtn{display:none}}
+@media(max-width:390px){
+  .frow{gap:4px 6px}
+  footer .sq{width:40px;height:40px}
+  #playBtn{width:50px;height:50px}
+  .tv{min-width:3em}
+  #loopBtn{padding:0 10px;font-size:14px}
+  footer .seg{gap:5px}
+  footer .seg button{padding:0 7px;font-size:14px}
+}
+@media(max-width:340px){#stopBtn{display:none}footer .seg button{padding:0 5px;font-size:13px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
 </style>
 </head>
@@ -211,7 +262,7 @@ body[data-view=practice] #library{display:none}
       </div>
     </div>
     <div class="hbtns">
-      <button class="btn ghost" id="libBtn" hidden>Thư viện</button>
+      <button class="btn ghost" id="libBtn" hidden aria-label="Về thư viện"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span class="lbtxt">Thư viện</span></button>
       <label class="btn" for="file"><span class="lg">Tải bản nhạc lên</span><span class="sm">Tải lên</span></label>
       <input type="file" id="file" accept="image/*,application/pdf" multiple hidden>
       <span class="samples hbtns">
@@ -225,9 +276,9 @@ body[data-view=practice] #library{display:none}
 <section id="library" aria-labelledby="libTitle" hidden>
   <div class="libhead">
     <h2 id="libTitle">Thư viện bài hát</h2>
-    <input type="search" id="libSearch" placeholder="Tìm tên bài, câu hát, tác giả…" aria-label="Tìm tên bài, câu hát hoặc tác giả" enterkeyhint="search">
+    <p class="note libintro">Chạm vào bài để mở và tập ngay. Chưa có bài bạn cần? Bấm <b>Tải lên</b> ảnh hoặc PDF bản nhạc.</p>
   </div>
-  <p class="note libintro">Gõ tên bài, một câu trong bài hoặc tên tác giả, có dấu hay không dấu đều được. Bấm vào bài để tập: nốt nhạc được đọc ngay trên máy bạn trong vài giây. Muốn thêm bài khác, bấm <b>Tải bản nhạc lên</b> rồi <b>Đăng lên thư viện</b> để mọi người cùng tập.</p>
+  <div class="searchbar"><input type="search" id="libSearch" placeholder="Tìm tên bài, câu hát, tác giả" aria-label="Tìm tên bài, câu hát hoặc tác giả" enterkeyhint="search" autocomplete="off"></div>
   <section id="bookBox" class="book" hidden aria-labelledby="bookTitle">
     <div class="bookhead"><h3 class="libsub" id="bookTitle">Tuyển tập</h3><span class="note" id="bookCount"></span></div>
     <div class="bookchips" id="bookChips" role="group" aria-label="Chủ đề"></div>
@@ -245,12 +296,14 @@ body[data-view=practice] #library{display:none}
   <section id="sheet" aria-label="Bản nhạc"><div class="empty">Đang mở bài mẫu…</div></section>
 
     <div class="panel" id="partsPanel">
-      <h2>Bè của tôi</h2>
-      <div class="seg" id="focusSeg"></div>
-      <div class="row"><label for="others">Các bè khác</label><input type="range" id="others" min="0" max="100" value="30"><span id="othersV">30%</span></div>
-      <div class="row"><label><input type="checkbox" id="minus"> Bỏ bè của tôi, để tự hát</label></div>
-      <h3 class="mixhead">Âm lượng và tên từng bè</h3>
+      <h2>Âm lượng và tên từng bè</h2>
       <div id="mixer"></div>
+      <div id="focusOpts">
+        <h3 class="mixhead" id="focusHead">Bè của tôi</h3>
+        <div class="row"><label for="others">Các bè khác</label><input type="range" id="others" min="0" max="100" value="30"><span id="othersV">30%</span></div>
+        <div class="row"><label class="chk"><input type="checkbox" id="minus"> Tắt bè của tôi để tự hát</label></div>
+      </div>
+      <p class="note" id="focusHint">Chọn bè của bạn ở thanh phát bên dưới: bè đó nghe rõ, các bè khác nhỏ lại.</p>
     </div>
 
     <details class="panel" id="practicePanel">
@@ -258,7 +311,7 @@ body[data-view=practice] #library{display:none}
       <div class="row"><label for="tempo">Tốc độ</label><input type="range" id="tempo" min="30" max="180" value="72"><b id="tempoV">72</b></div>
       <div class="row"><label>Dịch giọng</label><button class="sq" id="trDown" aria-label="Hạ nửa cung">−</button><b id="trV" style="min-width:5em;text-align:center">Giữ nguyên</b><button class="sq" id="trUp" aria-label="Nâng nửa cung">+</button></div>
       <div class="row"><label for="timbre">Tiếng</label><select id="timbre" class="btn small" style="font-weight:500"><option value="organ" selected>Tiếng ngân (dễ giữ cao độ)</option><option value="piano">Đàn piano</option></select></div>
-      <div class="row"><label><input type="checkbox" id="metro"> Gõ nhịp</label><label><input type="checkbox" id="repeats" checked> Hát theo dấu lặp</label></div>
+      <div class="row"><label class="chk"><input type="checkbox" id="metro"> Gõ nhịp</label><label class="chk"><input type="checkbox" id="repeats" checked> Hát theo dấu lặp</label></div>
     </details>
 
     <div class="panel" id="checkPanel">
@@ -271,15 +324,21 @@ body[data-view=practice] #library{display:none}
     </div>
 </main>
 
-<footer>
+<footer id="player">
   <div class="frow">
+    <div class="voices">
+      <div class="vhead"><span class="vlbl" id="vLbl">Bè của bạn</span><button class="link" id="mixBtn"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Âm lượng từng bè</button></div>
+      <div class="vscroll"><div class="seg" id="focusSeg" role="group" aria-labelledby="vLbl"></div></div>
+    </div>
+    <div class="seekbox">
+      <span id="pos"><small>Ô nhịp </small><span id="posN">1</span></span>
+      <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Kéo để tua bài">
+    </div>
     <button id="playBtn" aria-label="Phát"><svg viewBox="0 0 24 24" fill="currentColor"><path id="playIcon" d="M7 4l13 8-13 8z"/></svg></button>
-    <button class="sq" id="stopBtn" aria-label="Về đầu bài"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button>
-    <span id="pos"><small>Ô nhịp </small><span id="posN">1</span></span>
-    <div class="tempo"><button class="sq" id="slower" aria-label="Chậm hơn">−</button><b id="tempoB">72</b><button class="sq" id="faster" aria-label="Nhanh hơn">+</button></div>
-    <button class="btn small" id="loopBtn" aria-pressed="false">Lặp đoạn</button>
-    <span class="note opt" id="loopNote" style="margin:0"></span>
-    <span class="spacer"></span>
+    <button class="sq" id="stopBtn" aria-label="Về đầu bài"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M5 5h2.5v14H5zM9 12l10-7v14z"/></svg></button>
+    <div class="tempo" role="group" aria-label="Tốc độ"><button class="sq" id="slower" aria-label="Chậm hơn">−</button><span class="tv"><b id="tempoB">72</b><small>tốc độ</small></span><button class="sq" id="faster" aria-label="Nhanh hơn">+</button></div>
+    <button class="btn" id="loopBtn" aria-pressed="false">Lặp đoạn</button>
+    <p class="note" id="loopNote" aria-live="polite"></p>
   </div>
 </footer>
 

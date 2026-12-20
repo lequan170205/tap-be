@@ -190,6 +190,10 @@ function renderSheet() {
     p.textContent = [song.kho.author, song.kho.section, `${song.kho.book}, trang ${song.kho.page}`].filter(Boolean).join(' · ') + (song.kho.star ? ' · bài chưa được đối chiếu với bản in của tác giả' : '');
     sheet.appendChild(p);
   }
+  const hint = document.createElement('p');
+  hint.className = 'hint';
+  hint.textContent = 'Chạm vào một ô nhịp để nghe từ chỗ đó.';
+  sheet.appendChild(hint);
   const hp = headParts();
   const unused = new Set();
   for (const iss of score.issues) if (iss.kind === 'unused') for (const id of iss.ids) unused.add(`${iss.page}:${id}`);
@@ -281,7 +285,8 @@ function onTick(pos, live) {
   if (!sc || !state.song || !sc.timeline.length) return;
   const occ = findOcc(pos);
   const passes = sc.timeline.filter(o => o.m === occ.m).length;
-  $('posN').textContent = `${occ.m + 1}/${sc.measures.length}` + (passes > 1 && occ.pass > 1 ? ' · lần 2' : '');
+  if (!state.seeking) $('posN').textContent = `${occ.m + 1}/${sc.measures.length}` + (passes > 1 && occ.pass > 1 ? ' · lần 2' : '');
+  if (!state.seeking) $('seek').value = sc.total ? Math.round(pos / sc.total * 1000) : 0;
   // active heads
   const want = new Map();
   const lv = levels();
@@ -325,9 +330,10 @@ function onTick(pos, live) {
     state.lastSys = sysKey;
     const ph = state.phEls[cur.page];
     const r = ph?.getBoundingClientRect();
-    if (r && (r.top < 90 || r.bottom > innerHeight - 110)) {
+    const fh = document.querySelector('footer')?.offsetHeight || 110;
+    if (r && (r.top < 70 || r.bottom > innerHeight - fh - 16)) {
       const box = state.mboxEls[cur.m]?.getBoundingClientRect();
-      if (box) scrollBy({ top: box.top - innerHeight * 0.3, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      if (box) scrollBy({ top: box.top - Math.min(innerHeight * 0.25, 140), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     }
   }
 }
@@ -365,13 +371,16 @@ function renderParts() {
     const b = document.createElement('button');
     b.type = 'button';
     b.setAttribute('aria-pressed', mix.focus === idx);
-    if (color) { const d = document.createElement('span'); d.className = 'dot'; d.style.background = color; b.appendChild(d); b.style.color = color; }
+    if (color) { const d = document.createElement('span'); d.className = 'dot'; d.style.background = color; b.appendChild(d); b.style.setProperty('--c', color); }
     b.appendChild(document.createTextNode(label));
     b.addEventListener('click', () => { mix.focus = idx; renderParts(); applyLevels(); snapshot(); });
     seg.appendChild(b);
   };
   mk('Tất cả', null, null);
   song.parts.forEach((p, i) => mk(p.name, i, partColor(i)));
+  const chosen = mix.focus !== null && song.parts[mix.focus];
+  $('focusOpts').hidden = !chosen; $('focusHint').hidden = !!chosen;
+  if (chosen) $('focusHead').textContent = `Bè của tôi: ${chosen.name}`;
   $('others').value = Math.round(mix.others * 100);
   $('othersV').textContent = Math.round(mix.others * 100) + '%';
   $('minus').checked = mix.minus;
@@ -1201,6 +1210,23 @@ $('libSearch').addEventListener('input', (e) => {
 $('bookMore').addEventListener('click', () => renderBook(false));
 addEventListener('beforeunload', (e) => { if (state.remote?.dirty) { e.preventDefault(); e.returnValue = ''; } });
 $('playBtn').addEventListener('click', togglePlay);
+{
+  // dragging the bar shows where it will land; playback moves there on release
+  const seek = $('seek');
+  const at = () => (state.score?.total || 0) * seek.value / 1000;
+  seek.addEventListener('input', () => {
+    if (!state.score) return;
+    if (!player.playing) { player.seek(at()); return; }
+    state.seeking = true;
+    const sc = state.score, occ = findOcc(at());
+    $('posN').textContent = `${occ.m + 1}/${sc.measures.length}`;
+  });
+  seek.addEventListener('change', () => { if (!state.score) return; state.seeking = false; player.seek(at()); });
+  $('mixBtn').addEventListener('click', () => $('partsPanel').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }));
+  const foot = document.querySelector('footer');
+  const fro = new ResizeObserver(() => document.documentElement.style.setProperty('--fh', foot.offsetHeight + 'px'));
+  fro.observe(foot);
+}
 $('stopBtn').addEventListener('click', () => { player.stop(); setPlayIcon(false); });
 $('slower').addEventListener('click', () => { setTempo(player.bpm - 4); snapshot(); });
 $('faster').addEventListener('click', () => { setTempo(player.bpm + 4); snapshot(); });
@@ -1246,6 +1272,7 @@ function snapshot() {
 
 async function start(d = {}) {
   if (!IN_CLAUDE) {
+    document.body.classList.add('web');
     document.querySelector('.samples').hidden = true;
     $('libBtn').hidden = false;
     practiceSum();
