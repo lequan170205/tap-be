@@ -1,0 +1,17 @@
+{
+  "name": "Tập bè",
+  "short_name": "Tập bè",
+  "description": "Tập hát bè cho ca đoàn: mở bài trong tuyển tập hoặc tải bản nhạc lên, chọn bè của bạn rồi hát theo.",
+  "lang": "vi",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f2f2f7",
+  "theme_color": "#f2f2f7",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

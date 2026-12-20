@@ -8,6 +8,10 @@ import * as kho from './kho.js';
 
 {
 const $ = (id) => document.getElementById(id);
+const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const buzz = () => { try { navigator.vibrate?.(6); } catch (e) { /* not supported */ } };
+// paints the filled part of a slider
+const fillRange = (r) => { const lo = Number(r.min || 0), hi = Number(r.max || 100); r.style.setProperty('--p', `${(Number(r.value) - lo) / ((hi - lo) || 1) * 100}%`); };
 const SVGNS = 'http://www.w3.org/2000/svg';
 const COLORS4 = ['#d6336c', '#e8590c', '#1971c2', '#2f9e44', '#7048e8', '#0c8599', '#ae3ec9', '#5c940d'];
 const COLORS2 = ['#d6336c', '#1971c2'];
@@ -286,7 +290,7 @@ function onTick(pos, live) {
   const occ = findOcc(pos);
   const passes = sc.timeline.filter(o => o.m === occ.m).length;
   if (!state.seeking) $('posN').textContent = `${occ.m + 1}/${sc.measures.length}` + (passes > 1 && occ.pass > 1 ? ' · lần 2' : '');
-  if (!state.seeking) $('seek').value = sc.total ? Math.round(pos / sc.total * 1000) : 0;
+  if (!state.seeking) { const sk = $('seek'); sk.value = sc.total ? Math.round(pos / sc.total * 1000) : 0; fillRange(sk); }
   // active heads
   const want = new Map();
   const lv = levels();
@@ -330,10 +334,10 @@ function onTick(pos, live) {
     state.lastSys = sysKey;
     const ph = state.phEls[cur.page];
     const r = ph?.getBoundingClientRect();
-    const fh = document.querySelector('footer')?.offsetHeight || 110;
-    if (r && (r.top < 70 || r.bottom > innerHeight - fh - 16)) {
+    const top = $('nav').getBoundingClientRect().bottom, bottom = document.querySelector('footer').getBoundingClientRect().top;
+    if (r && (r.top < top + 8 || r.bottom > bottom - 12)) {
       const box = state.mboxEls[cur.m]?.getBoundingClientRect();
-      if (box) scrollBy({ top: box.top - Math.min(innerHeight * 0.25, 140), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      if (box) scrollBy({ top: box.top - top - Math.min(innerHeight * 0.16, 100), behavior: reduced() ? 'auto' : 'smooth' });
     }
   }
 }
@@ -373,15 +377,19 @@ function renderParts() {
     b.setAttribute('aria-pressed', mix.focus === idx);
     if (color) { const d = document.createElement('span'); d.className = 'dot'; d.style.background = color; b.appendChild(d); b.style.setProperty('--c', color); }
     b.appendChild(document.createTextNode(label));
-    b.addEventListener('click', () => { mix.focus = idx; renderParts(); applyLevels(); snapshot(); });
+    b.addEventListener('click', () => { if (mix.focus !== idx) buzz(); mix.focus = idx; renderParts(); applyLevels(); snapshot(); });
     seg.appendChild(b);
   };
   mk('Tất cả', null, null);
   song.parts.forEach((p, i) => mk(p.name, i, partColor(i)));
+  // the selection pill slides to the chosen voice
+  seg.style.setProperty('--n', song.parts.length + 1);
+  seg.style.setProperty('--i', mix.focus === null ? 0 : mix.focus + 1);
+  if (!seg.classList.contains('anim')) requestAnimationFrame(() => requestAnimationFrame(() => seg.classList.add('anim')));
   const chosen = mix.focus !== null && song.parts[mix.focus];
   $('focusOpts').hidden = !chosen; $('focusHint').hidden = !!chosen;
   if (chosen) $('focusHead').textContent = `Bè của tôi: ${chosen.name}`;
-  $('others').value = Math.round(mix.others * 100);
+  $('others').value = Math.round(mix.others * 100); fillRange($('others'));
   $('othersV').textContent = Math.round(mix.others * 100) + '%';
   $('minus').checked = mix.minus;
   const mixer = $('mixer');
@@ -394,6 +402,7 @@ function renderParts() {
     row.querySelector('input[type=text]').addEventListener('change', (e) => { p.name = e.target.value.trim() || p.name; renderParts(); saveLocal(); });
     row.querySelector('button').addEventListener('click', () => { mix.mute[i] = !mix.mute[i]; renderParts(); applyLevels(); });
     row.querySelector('input[type=range]').addEventListener('input', (e) => { mix.vol[i] = e.target.value / 100; row.querySelector('.pv').textContent = e.target.value + '%'; applyLevels(); });
+    fillRange(row.querySelector('input[type=range]'));
     mixer.appendChild(row);
   });
 }
@@ -433,7 +442,7 @@ function showMeasure(i) {
   r.classList.add('sel');
   setTimeout(() => r.classList.remove('sel'), 1800);
   const box = r.getBoundingClientRect();
-  scrollBy({ top: box.top - innerHeight * 0.3, behavior: 'smooth' });
+  scrollBy({ top: box.top - innerHeight * 0.3, behavior: reduced() ? 'auto' : 'smooth' });
 }
 
 // ---------------- measure clicks, loop ----------------
@@ -472,7 +481,7 @@ function clearLoop() {
 function setTempo(b) {
   b = Math.max(30, Math.min(180, Math.round(b)));
   player.setTempo(b);
-  $('tempo').value = b; $('tempoV').textContent = b; $('tempoB').textContent = b;
+  $('tempo').value = b; fillRange($('tempo')); $('tempoV').textContent = b; $('tempoB').textContent = b;
   if (state.song) state.song.tempo = b;
   practiceSum();
 }
@@ -496,6 +505,7 @@ function progress(msg, frac) {
   if (frac !== undefined) $('pbar').style.width = Math.round(frac * 100) + '%';
 }
 function hideProgress() { $('progress').hidden = true; }
+function loadingMsg(t) { const e = $('sheet').querySelector('.empty'); if (e) e.textContent = t; }
 function showError(msg) {
   const sheet = $('sheet');
   const p = document.createElement('p');
@@ -660,11 +670,8 @@ async function openKho(ref) {
   $('songTitle').value = s.t;
   document.title = `${s.t} · Tập bè`;
   $('ptitle').textContent = s.t;
-  progress('Đang tải trang nhạc…', 0.02);
-  let raw;
-  try {
-    raw = await kho.songCanvases(book, s, (i, n) => progress(`Đang tải trang nhạc ${i + 1}/${n}…`, 0.02 + 0.03 * i / n));
-  } catch (e) { hideProgress(); throw e; }
+  loadingMsg('Đang tải trang nhạc…');
+  const raw = await kho.songCanvases(book, s, (i, n) => loadingMsg(n > 1 ? `Đang tải trang nhạc ${i + 1}/${n}…` : 'Đang tải trang nhạc…'));
   const base = { title: s.t, kho: { ref, author: s.a || '', section: s.sec, page: s.n, book: book.name, star: !!s.u }, extra: kho.extraPages(book, s) };
   const remote = { kho: ref, mine: false, dirty: false };
   // most songs come with their notes already read from the book's own file: exact, and instant
@@ -682,7 +689,6 @@ async function openKho(ref) {
       song.parts = defaultParts(song);
       state.canvases = canvases;
       setSong(song, 'kho', { keepTempo: true, remote });
-      hideProgress();
       return;
     } catch (e) { console.warn('bundled reading not used', e); }
   }
@@ -942,9 +948,69 @@ $('edPlay').addEventListener('click', () => {
 });
 
 // ---------------- shared library (website only) ----------------
+// ---- app shell: views, tabs, page transitions
+const TABS = { book: 'Tuyển tập', community: 'Cộng đồng', mine: 'Của tôi' };
+const ui = { tab: 'book', scroll: {}, swipeBack: false };
+try { ui.tab = TABS[sessionStorage.getItem('tapbe:tab')] ? sessionStorage.getItem('tapbe:tab') : 'book'; } catch (e) { /* private mode */ }
+
 function setView(v) {
+  const was = document.body.dataset.view;
+  if (was === 'library' && v !== 'library') ui.scroll[ui.tab] = scrollY;
   document.body.dataset.view = v;
   $('library').hidden = v !== 'library';
+  $('tabbar').hidden = v !== 'library';
+  if (was !== v) scrollTo(0, v === 'library' ? ui.scroll[ui.tab] || 0 : 0);
+}
+
+function setTab(t) {
+  if (!TABS[t]) t = 'book';
+  const inLib = document.body.dataset.view === 'library';
+  if (inLib && t === ui.tab) { scrollTo({ top: 0, behavior: reduced() ? 'auto' : 'smooth' }); return; }
+  if (inLib) ui.scroll[ui.tab] = scrollY;
+  ui.tab = t;
+  try { sessionStorage.setItem('tapbe:tab', t); } catch (e) { /* private mode */ }
+  document.body.dataset.tab = t;
+  for (const b of document.querySelectorAll('#tabbar [data-tab]')) {
+    const on = b.dataset.tab === t;
+    b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1;
+  }
+  for (const k of Object.keys(TABS)) $('tab-' + k).hidden = k !== t;
+  $('libTitle').textContent = TABS[t]; $('navTitle').textContent = TABS[t];
+  $('libSearch').placeholder = t === 'community' ? 'Tìm bài mọi người đã đăng' : 'Tìm tên bài, câu hát, tác giả';
+  if (inLib) scrollTo(0, ui.scroll[t] || 0);
+  updateCross();
+}
+
+// a search runs in both lists; this points at the other one when it has matches
+function updateCross() {
+  const h = $('crossHint');
+  const q = $('libSearch').value.trim();
+  let n = 0, to = null;
+  if (q && ui.tab === 'book' && state.cloud.library && lib.count) { n = lib.count; to = 'community'; }
+  else if (q && ui.tab === 'community' && bk.count) { n = bk.count; to = 'book'; }
+  h.hidden = !n;
+  if (n) { h.textContent = `${n}${to === 'community' && lib.more ? '+' : ''} bài khớp trong ${TABS[to]}`; h.dataset.to = to; }
+}
+
+// slides the new screen in like an app; the swap itself is synchronous, loading goes on after
+function navigate(dir, swap) {
+  if (!document.startViewTransition || reduced()) { swap(); return Promise.resolve(); }
+  document.documentElement.dataset.dir = dir;
+  let t;
+  try { t = document.startViewTransition(swap); } catch (e) { delete document.documentElement.dataset.dir; swap(); return Promise.resolve(); }
+  t.finished.finally(() => { delete document.documentElement.dataset.dir; });
+  return t.updateCallbackDone.catch(() => {});
+}
+function swapTo(url, hint = {}) {
+  const toLib = !new URL(url, location.href).search;
+  return () => {
+    player.stop(); setPlayIcon(false);
+    if (toLib) { setView('library'); return; }
+    setView('practice');
+    $('sheet').innerHTML = '<div class="empty">Đang mở bài…</div>';
+    $('songTitle').value = hint.title || '';
+    $('cloudBar').hidden = true;
+  };
 }
 
 function toast(msg, ms = 3200) {
@@ -960,7 +1026,9 @@ function updateCloudBar() {
   const lib = state.cloud.library, r = state.remote, k = state.key;
   const pub = lib && ((k === 'local' && hasReading()) || ((k === 'cloud' || k === 'kho') && r && !r.mine && r.dirty));
   $('pubBtn').hidden = !pub;
-  $('pubBtn').textContent = k === 'cloud' || k === 'kho' ? 'Đăng bản đã sửa' : 'Đăng lên thư viện';
+  const edited = k === 'cloud' || k === 'kho';
+  $('pubBtn').innerHTML = `<span class="lg">${edited ? 'Đăng bản đã sửa' : 'Đăng lên thư viện'}</span><span class="sm">Đăng</span>`;
+  $('pubBtn').setAttribute('aria-label', edited ? 'Đăng bản đã sửa lên thư viện' : 'Đăng lên thư viện');
   $('saveBtn').hidden = !(k === 'cloud' && r?.mine && r.dirty);
   $('shareBtn').hidden = IN_CLAUDE || !(k === 'cloud' || k === 'kho' || SAMPLES[k]);
   $('cloudBar').hidden = $('pubBtn').hidden && $('saveBtn').hidden && $('shareBtn').hidden;
@@ -968,10 +1036,24 @@ function updateCloudBar() {
   document.title = state.song?.title ? `${state.song.title} · Tập bè` : 'Tập bè';
 }
 
-function go(url) {
+function go(url, hint = {}) {
   if (state.remote?.dirty && !confirm('Bài này có thay đổi chưa lưu. Vẫn rời đi?')) return;
-  history.pushState(null, '', url);
-  route();
+  const toLib = !new URL(url, location.href).search;
+  history.pushState({ fromLib: document.body.dataset.view === 'library' && !toLib }, '', url);
+  navigate(toLib ? 'back' : 'forward', swapTo(url, hint)).then(route);
+}
+// back to the library: a real step back when we came from it, so the list keeps its place
+function goBack() {
+  if (history.state?.fromLib) {
+    if (state.remote?.dirty && !confirm('Bài này có thay đổi chưa lưu. Vẫn rời đi?')) return;
+    ui.swipeBack = true;
+    history.back();
+  } else go(location.pathname);
+}
+function onPop() {
+  if (!ui.swipeBack) { route(); return; }
+  ui.swipeBack = false;
+  navigate('back', swapTo(location.href)).then(route);
 }
 
 async function route() {
@@ -1012,7 +1094,7 @@ function card({ href, title, thumb, parts, sub }) {
   const a = document.createElement('a');
   a.className = 'card'; a.href = href;
   a.innerHTML = `<div class="thumb">${thumb ? `<img loading="lazy" alt="" src="${esc(thumb)}">` : ''}</div><div class="meta"><h4>${esc(title)}</h4><p>${esc(sub)}</p><div class="dots">${(parts || []).map(p => `<span>${esc(p)}</span>`).join('')}</div></div>`;
-  a.addEventListener('click', (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(href); });
+  a.addEventListener('click', (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(href, { title }); });
   return a;
 }
 async function showLibrary() {
@@ -1031,16 +1113,21 @@ async function showLibrary() {
     $('libMore').hidden = true;
     return;
   }
-  await loadLib(true);
+  if (!lib.at || Date.now() - lib.at > 120000) await loadLib(true);
 }
 async function loadLib(reset) {
-  const box = $('libCards'), my = ++lib.seq;
-  if (reset) { lib.last = null; box.innerHTML = '<p class="note">Đang tải…</p>'; }
+  const box = $('libCards');
+  if (!reset && lib.busy) return;
+  const my = ++lib.seq;
+  lib.busy = true;
+  if (reset) { lib.last = null; lib.count = 0; if (!box.querySelector('.card')) box.innerHTML = '<p class="note">Đang tải…</p>'; }
   let rows;
   try { rows = await cloud.listSongs({ q: lib.q, before: lib.last }); }
-  catch (e) { if (my === lib.seq) box.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  catch (e) { if (my === lib.seq) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; lib.busy = false; } return; }
   if (my !== lib.seq) return;
+  lib.busy = false; lib.at = Date.now();
   if (reset) box.textContent = '';
+  lib.count = (lib.count || 0) + rows.length; lib.more = rows.length >= 24;
   for (const r of rows) {
     const date = new Date(r.created_at).toLocaleDateString('vi-VN');
     box.appendChild(card({ href: `?song=${r.id}`, title: r.title, thumb: okSrc(r.thumb) ? r.thumb : null, parts: r.parts, sub: [`${r.parts?.length || 0} bè`, r.author, date].filter(Boolean).join(' · ') }));
@@ -1048,6 +1135,7 @@ async function loadLib(reset) {
   lib.last = rows.length ? rows[rows.length - 1].created_at : lib.last;
   $('libMore').hidden = rows.length < 24;
   if (reset && !rows.length) box.innerHTML = `<p class="note">${lib.q ? 'Không có bài nào khớp.' : 'Chưa có bài nào. Hãy tải bản nhạc lên và đăng bài đầu tiên!'}</p>`;
+  updateCross();
 }
 
 // ---- song book: searched on this device
@@ -1057,6 +1145,7 @@ async function showBook() {
   try { bk.book = await kho.loadBook('ls'); } catch (e) { box.hidden = true; return; }
   box.hidden = false;
   $('bookTitle').textContent = bk.book.name;
+  if (bk.shown === `${$('libSearch').value.trim()}|${bk.sec}`) return; // still on screen as it was
   const chips = $('bookChips');
   if (!chips.childElementCount) {
     ['Tất cả', ...bk.book.sections].forEach((name, i) => {
@@ -1089,7 +1178,8 @@ function renderBook(reset) {
     kho.loadLyrics(bk.book).then((ok) => { if (ok && $('libSearch').value.trim()) renderBook(true); });
   }
   const list = kho.search(bk.book, q, { section: bk.sec });
-  if (reset) bk.n = 0;
+  if (reset) { bk.n = 0; bk.shown = `${q}|${bk.sec}`; }
+  bk.count = list.length;
   const box = $('bookList');
   if (reset) box.textContent = '';
   const upto = Math.min(list.length, bk.n + 40);
@@ -1102,7 +1192,7 @@ function renderBook(reset) {
     a.innerHTML = `<span class="st"><b>${esc(s.t)}</b><span class="pg">tr. ${s.n}</span></span>`
       + `<span class="sm2">${esc([s.a, bk.sec === null ? s.sec : ''].filter(Boolean).join(' · '))}</span>`
       + (line ? `<span class="fl">“${esc(line)}”</span>` : s.f ? `<span class="fl">${esc(s.f)}…</span>` : '');
-    a.addEventListener('click', (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(a.getAttribute('href')); });
+    a.addEventListener('click', (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(a.getAttribute('href'), { title: s.t }); });
     li.appendChild(a);
     box.appendChild(li);
   }
@@ -1111,6 +1201,7 @@ function renderBook(reset) {
   $('bookCount').textContent = q ? `${list.length} bài khớp` : `${total} bài`;
   $('bookMore').hidden = upto >= list.length;
   if (!list.length) box.innerHTML = `<li class="note">Không có bài nào khớp “${esc(q)}”${bk.sec !== null ? ' trong chủ đề này' : ''}.</li>`;
+  updateCross();
 }
 
 function openPublish() {
@@ -1141,7 +1232,8 @@ async function doPublish() {
     if (state.key === 'local') { try { localStorage.removeItem('tapbe:song'); } catch (e) { /* ignore */ } }
     state.key = 'cloud';
     state.remote = { id, mine: true, dirty: false };
-    history.replaceState(null, '', `?song=${id}`);
+    history.replaceState(history.state, '', `?song=${id}`);
+    lib.at = 0;
     $('pubDlg').close();
     updateCloudBar();
     const copied = await copyText(location.href);
@@ -1156,6 +1248,7 @@ async function doPublish() {
 async function saveCloud() {
   const b = $('saveBtn');
   b.disabled = true; b.textContent = 'Đang lưu…';
+  lib.at = 0;
   try {
     const saved = await cloud.updateSong(state.remote.id, state.song, { title: state.song.title || 'Bài hát' });
     state.song.pages.forEach((p, i) => { p.src = saved.pages[i].src; });
@@ -1166,7 +1259,7 @@ async function saveCloud() {
     toast(e?.message || String(e), 6000);
     if (e?.code === 'not_owner') state.remote.mine = false;
   } finally {
-    b.disabled = false; b.textContent = 'Lưu thay đổi';
+    b.disabled = false; b.innerHTML = '<span class="lg">Lưu thay đổi</span><span class="sm">Lưu</span>';
     updateCloudBar();
   }
 }
@@ -1187,6 +1280,7 @@ async function deleteCloud() {
   try {
     await cloud.deleteSong(state.remote.id, state.song);
     state.remote = null;
+    lib.at = 0;
     toast('Đã xoá bài.');
     history.pushState(null, '', location.pathname);
     route();
@@ -1194,7 +1288,7 @@ async function deleteCloud() {
 }
 
 // ---------------- wiring ----------------
-$('libBtn').addEventListener('click', () => go(location.pathname));
+$('libBtn').addEventListener('click', goBack);
 $('brand').addEventListener('click', (e) => { e.preventDefault(); if (!IN_CLAUDE) go(location.pathname); });
 $('pubBtn').addEventListener('click', openPublish);
 $('pubDlg').querySelector('form').addEventListener('submit', (e) => { if (e.submitter?.value === 'ok') { e.preventDefault(); doPublish(); } });
@@ -1207,6 +1301,25 @@ $('libSearch').addEventListener('input', (e) => {
   if (!state.cloud.library) return;
   clearTimeout(lib.timer); lib.timer = setTimeout(() => { lib.q = e.target.value; loadLib(true); }, 300);
 });
+$('libSearch').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
+$('crossHint').addEventListener('click', (e) => setTab(e.currentTarget.dataset.to));
+for (const b of document.querySelectorAll('#tabbar [data-tab]')) b.addEventListener('click', () => { if (b.dataset.tab !== ui.tab) buzz(); setTab(b.dataset.tab); });
+$('tabbar').addEventListener('keydown', (e) => {
+  const keys = Object.keys(TABS), i = keys.indexOf(ui.tab);
+  const j = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : null;
+  if (j === null) return;
+  const t = keys[(j + keys.length) % keys.length];
+  setTab(t); $('tb-' + t).focus();
+});
+document.querySelectorAll('[data-upload]').forEach(b => b.addEventListener('click', () => $('file').click()));
+{
+  // lists load more by themselves as you near their end
+  const more = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting && !e.target.hidden) e.target.click(); }, { rootMargin: '0px 0px 700px 0px' });
+  more.observe($('bookMore')); more.observe($('libMore'));
+  // the large title folds into the bar once it scrolls away
+  const fold = new IntersectionObserver(([e]) => document.body.classList.toggle('collapsed', !e.isIntersecting && document.body.dataset.view === 'library'), { rootMargin: '-56px 0px 0px 0px' });
+  fold.observe($('libTitle'));
+}
 $('bookMore').addEventListener('click', () => renderBook(false));
 addEventListener('beforeunload', (e) => { if (state.remote?.dirty) { e.preventDefault(); e.returnValue = ''; } });
 $('playBtn').addEventListener('click', togglePlay);
@@ -1222,11 +1335,16 @@ $('playBtn').addEventListener('click', togglePlay);
     $('posN').textContent = `${occ.m + 1}/${sc.measures.length}`;
   });
   seek.addEventListener('change', () => { if (!state.score) return; state.seeking = false; player.seek(at()); });
-  $('mixBtn').addEventListener('click', () => $('partsPanel').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }));
-  const foot = document.querySelector('footer');
-  const fro = new ResizeObserver(() => document.documentElement.style.setProperty('--fh', foot.offsetHeight + 'px'));
-  fro.observe(foot);
+  $('mixBtn').addEventListener('click', () => $('partsPanel').scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' }));
+  // room kept free under the page for the floating player and tab bar
+  const foot = document.querySelector('footer'), tabs = $('tabbar'), root = document.documentElement.style;
+  const ro = new ResizeObserver(() => {
+    if (foot.offsetHeight) root.setProperty('--fh', foot.offsetHeight + 'px');
+    if (tabs.offsetHeight) root.setProperty('--tbh', tabs.offsetHeight + 'px');
+  });
+  ro.observe(foot); ro.observe(tabs);
 }
+document.addEventListener('input', (e) => { if (e.target.type === 'range') fillRange(e.target); }, true);
 $('stopBtn').addEventListener('click', () => { player.stop(); setPlayIcon(false); });
 $('slower').addEventListener('click', () => { setTempo(player.bpm - 4); snapshot(); });
 $('faster').addEventListener('click', () => { setTempo(player.bpm + 4); snapshot(); });
@@ -1248,16 +1366,51 @@ $('loopBtn').addEventListener('click', () => {
   if (player.loop || state.loopPick !== null) { clearLoop(); return; }
   if (state.edit) $('editBtn').click();
   state.loopPick = -1;
+  buzz();
   $('loopBtn').setAttribute('aria-pressed', 'true'); $('loopBtn').classList.add('on');
   $('loopNote').textContent = 'Bấm ô nhịp bắt đầu';
 });
 $('songTitle').addEventListener('change', (e) => { if (state.song) { state.song.title = e.target.value; saveLocal(); } });
+$('songTitle').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
+$('songTitle').addEventListener('blur', (e) => { e.target.scrollLeft = 0; });
 document.querySelectorAll('[data-sample]').forEach(b => b.addEventListener('click', () => loadSample(b.dataset.sample).catch(err => showError(err.message))));
 $('file').addEventListener('change', (e) => { const f = [...e.target.files]; e.target.value = ''; handleFiles(f); });
 $('pstop').addEventListener('click', () => { state.abort?.abort(); hideProgress(); });
 addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('drop'); });
 addEventListener('dragleave', (e) => { if (e.target === document.documentElement || e.target === document.body) document.body.classList.remove('drop'); });
 addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('drop'); handleFiles([...(e.dataTransfer?.files || [])]); });
+// bottom sheets: drag the top down to close them
+function sheetDrag(dlg) {
+  let y0 = null, t0 = 0, dy = 0;
+  dlg.addEventListener('pointerdown', (e) => {
+    if (!matchMedia('(max-width: 600px)').matches || e.button) return;
+    if (e.clientY - dlg.getBoundingClientRect().top > 64 || e.target.closest('button,input,select,a,label')) return;
+    y0 = e.clientY; t0 = e.timeStamp; dy = 0;
+    dlg.setPointerCapture(e.pointerId);
+    dlg.style.transition = 'none';
+  });
+  dlg.addEventListener('pointermove', (e) => { if (y0 === null) return; dy = Math.max(0, e.clientY - y0); dlg.style.transform = `translateY(${dy}px)`; });
+  const end = (e) => {
+    if (y0 === null) return;
+    y0 = null;
+    const fast = dy / Math.max(1, e.timeStamp - t0) > 0.5;
+    dlg.style.transition = 'transform .28s cubic-bezier(.32,.72,0,1)';
+    if (dy > 120 || (fast && dy > 30)) {
+      dlg.style.transform = 'translateY(100%)';
+      setTimeout(() => { dlg.close('cancel'); dlg.style.transform = ''; dlg.style.transition = ''; }, 260);
+    } else dlg.style.transform = '';
+  };
+  dlg.addEventListener('pointerup', end); dlg.addEventListener('pointercancel', end);
+}
+sheetDrag($('pubDlg')); sheetDrag($('editor'));
+// :active styles on iOS need a touch listener
+addEventListener('touchstart', () => {}, { passive: true });
+// installed on a phone there is no browser back gesture: swipe from the left edge instead
+if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) {
+  let sx = null, sy = 0;
+  addEventListener('touchstart', (e) => { const t = e.touches[0]; sx = !IN_CLAUDE && document.body.dataset.view === 'practice' && t.clientX < 24 ? t.clientX : null; sy = t.clientY; }, { passive: true });
+  addEventListener('touchend', (e) => { if (sx === null) return; const t = e.changedTouches[0]; if (t.clientX - sx > 80 && Math.abs(t.clientY - sy) < 70) goBack(); sx = null; }, { passive: true });
+}
 addEventListener('keydown', (e) => {
   if (e.code !== 'Space' || $('editor').open) return;
   if (/INPUT|TEXTAREA|SELECT|BUTTON/.test(document.activeElement?.tagName || '')) return;
@@ -1275,9 +1428,11 @@ async function start(d = {}) {
     document.body.classList.add('web');
     document.querySelector('.samples').hidden = true;
     $('libBtn').hidden = false;
+    if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+    setTab(ui.tab);
     practiceSum();
     state.cloud = await cloudP;
-    addEventListener('popstate', route);
+    addEventListener('popstate', onPop);
     await route();
     return;
   }
