@@ -5,8 +5,9 @@ from vread import q_to_d, ev_len, EPS
 STEP_TOL = 0.2
 
 def time_len(t):
-    m = re.match(r'^(\d+)/(\d+)$', t or '')
-    return int(m.group(1)) * 4 / int(m.group(2)) if m else None
+    # a mixed meter ("2/4+3/4") allows its longest measure
+    ls = [int(m.group(1)) * 4 / int(m.group(2)) for m in (re.match(r'^(\d+)/(\d+)$', p) for p in (t or '').split('+')) if m]
+    return max(ls) if ls else None
 
 
 def build(P, carry_time=None):
@@ -85,13 +86,17 @@ def build(P, carry_time=None):
             for w in texts:
                 if a - sp <= w['x'] <= b:
                     m['text'] = (m.get('text', '') + ' ' + w['t']).strip()
+            # "ĐK:" (VNI "ÑK:") in the lyrics just before this measure's first note: the refrain starts here
+            before = max([g['x'] for g in groups if g['x'] < first_x - 0.5 * sp] + [r['x'] for r in rests if r['x'] < first_x - 0.5 * sp] + [x0 - 8 * sp])
+            if any(re.match(r'^[ÑĐ][Kk]\s*[:.]?(\s|$)', w['t']) and before < w['x'] <= first_x + sp and top['top'] < w['y'] < S[sysst[-1]]['bottom'] + 10 * sp for w in P['words']):
+                m['refrain'] = True
             mlen = time_len(cur_time)
             for k in sysst:
                 sg = [g for g in gs if g['staff'] == k]
                 sr = [r for r in rs if r['staff'] == k]
                 m['staves'].append(assemble(sg, sr, S[k], mlen))
             fit_rests(m)
-            repair(m, mlen)
+            repair(m, mlen, sp)
             pad_lead(m, sp)
             measures.append(m)
         out.append(dict(staves=sysst, read=dict(staves=[{'clef': inf['clef'] or None, 'key': inf['key']} for inf in infos], time=sys_time, measures=measures), bars=bars, cur_time=cur_time))
@@ -99,6 +104,18 @@ def build(P, carry_time=None):
 
 
 def assemble(groups, rests, s, mlen):
+    # a whole-measure rest is all its voice has: the notes and the other rests are the other voice's
+    mr = [r for r in rests if r['q'] == 'measure']
+    if len(mr) == 1 and groups:
+        r = mr[0]
+        hy = [h['y'] for g in groups for h in g['heads']]
+        v = r.get('voice') or ('U' if r['y'] < min(hy) else ('L' if r['y'] > max(hy) else None))
+        if v:
+            U, L = assemble_with(groups, [x for x in rests if x is not r], s, mlen, 'share')
+            if len(U) == len(L) and all(a is b for a, b in zip(U, L)):
+                e = {'r': True, '_x': r['gx'], '_m': True}
+                e.update(q_to_d(mlen or sum(ev_len(x) for x in U) or 4) or {'d': '1'})
+                return {'upper': [e], 'lower': U} if v == 'U' else {'upper': U, 'lower': [e]}
     best = None
     # a head shared by an up and a down stem: the bare stem may stand for the flagged one
     alt = []
@@ -113,8 +130,13 @@ def assemble(groups, rests, s, mlen):
         for o in groups:
             if o.get('tup') and o is not g and abs(min(h['x0'] for h in o['heads']) - min(h['x0'] for h in g['heads'])) < 0.6 * s['sp']:
                 tcopy.append((g, o['tup'])); break
-    tries = [(p, None) for p in ('share', 'hints', 'dir')] + [(p, 'eq') for p in ('share', 'hints', 'dir') if alt] + [(p, 'tup') for p in ('share', 'dir') if tcopy]
+    tries = [(p, None) for p in ('share', 'hints', 'dir')] + [(p, m) for m in ('eq', 'eqL') for p in ('share', 'hints', 'dir') if alt] + [(p, 'tup') for p in ('share', 'dir') if tcopy]
     saved = {id(g): (g['q'], g['dot'], g.get('tup')) for g in groups}
+    # up and down stems that never stand together are one tune whose stems follow its pitch, unless
+    # parting them by stem is what makes the measure fit (a voice whose first rests went unprinted)
+    sx = lambda g: min(h['x0'] for h in g['heads'])
+    ups = [g for g in groups if g['dir'] == 'up']; dns = [g for g in groups if g['dir'] == 'down']
+    together = any(abs(sx(a) - sx(b)) < 2.0 * s['sp'] for a in ups for b in dns) or any(r.get('voice') for r in rests)
     for policy, mode in tries:
         for g in groups:
             g['q'], g['dot'], t_ = saved[id(g)]
@@ -122,22 +144,28 @@ def assemble(groups, rests, s, mlen):
             else: g.pop('tup', None)
         if mode == 'tup':
             for g, t_ in tcopy: g['tup'] = list(t_)
-        if mode == 'eq':
+        if mode in ('eq', 'eqL'):
+            # the two stems of shared heads printed with different values: one of them is a slip
             for g, o in alt:
-                short = min((g, o), key=lambda x: x['q'] * (1.5 if x['dot'] else 1))
-                for x in (g, o): x['q'], x['dot'] = short['q'], short['dot']
+                pick = (min if mode == 'eq' else max)((g, o), key=lambda x: x['q'] * (1.5 if x['dot'] else 1))
+                for x in (g, o): x['q'], x['dot'] = pick['q'], pick['dot']
         U, L = assemble_with(groups, rests, s, mlen, policy)
         tU = sum(ev_len(e) for e in U); tL = sum(ev_len(e) for e in L)
+        if ups and dns and not together and policy != 'share' and not (mlen and max(tU, tL) <= mlen + EPS): continue
         if len(U) == 1 and U[0].get('r') and L and not all(e.get('r') for e in L): tU = tL
         if len(L) == 1 and L[0].get('r') and U and not all(e.get('r') for e in U): tL = tU
         bad = abs(tU - tL) + (max(0, max(tU, tL) - mlen) if mlen else 0)
-        if best is None or bad < best[0] - EPS: best = (bad, U, L)
-        if bad < EPS: break
+        # a slip between the stems of shared heads is taken back only where the other value
+        # fills the measure exactly: pickups and split measures are short anyway
+        filled = bool(mlen) and abs(max(tU, tL) - mlen) < EPS
+        if best is None or bad < best[0] - EPS: best = (bad, filled, U, L)
+        elif mode in ('eq', 'eqL') and filled and not best[1] and abs(bad - best[0]) < EPS: best = (bad, filled, U, L)
+        if bad < EPS and (filled or not alt): break
     for g in groups:
         g['q'], g['dot'], t_ = saved[id(g)]
         if t_: g['tup'] = t_
         else: g.pop('tup', None)
-    _, U, L = best
+    _, _, U, L = best
     same = len(U) == len(L) and all(a is b for a, b in zip(U, L))
     return {'upper': U, 'lower': 'same' if same else L}
 
@@ -146,7 +174,9 @@ def assemble_with(groups, rests, s, mlen, policy):
     sp = s['sp']
     items = []
     for g in groups:
-        g['ox'] = min(h['x0'] for h in g['heads'])
+        # where the chord stands: a second inside it puts one head on the far side of the stem,
+        # left of a down stem (the others start at the stem) or right of an up stem
+        g['ox'] = max(h['x0'] for h in g['heads']) if g['dir'] == 'down' else min(h['x0'] for h in g['heads'])
         items.append(('g', g['ox'], g))
     for r in rests:
         items.append(('r', r['gx'], r))
@@ -160,10 +190,14 @@ def assemble_with(groups, rests, s, mlen, policy):
             if it[0] == 'g':
                 # heads a second apart or in unison are pushed sideways
                 close = any(o[0] == 'g' and min(abs(h['y'] - k['y']) for h in it[2]['heads'] for k in o[2]['heads']) <= 0.55 * sp for o in sl['items'])
-                if close: tol = 2.0 * sp
+                # ...but only by a note of the other voice: two stems the same way are two notes in a row
+                same_way = it[2]['dir'] in ('up', 'down') and any(o[0] == 'g' and o[2]['dir'] == it[2]['dir'] for o in sl['items'])
+                if close and not same_way: tol = 2.0 * sp
                 elif it[2]['dir'] == 'none' and 'none' in dirs: tol = 0.5 * sp
             if it[0] == 'r' or any(o[0] == 'r' for o in sl['items']): tol = 1.2 * sp
-            if abs(it[1] - sl['x']) <= tol:
+            # a rest that ends before a note's head begins comes before it, not with it
+            ahead = it[0] == 'g' and all(o[0] == 'r' for o in sl['items']) and max(o[2]['x1'] for o in sl['items']) < it[2]['ox'] + 0.25 * sp
+            if abs(it[1] - sl['x']) <= tol and not ahead:
                 sl['items'].append(it); continue
         slots.append(dict(x=it[1], items=[it]))
     U, L = [], []
@@ -211,6 +245,10 @@ def assemble_with(groups, rests, s, mlen, policy):
                 for h in g['heads']:
                     (uh if h['y'] < (min(x['y'] for x in uh) + max(x['y'] for x in dh)) / 2 else dh).append(h)
             uh = list({id(h): h for h in uh}.values()); dh = list({id(h): h for h in dh}.values())
+            # a rest just before notes of both voices is a beat of its own, not one of theirs
+            for r in [r for r in rN if r['gx'] < min(gu['ox'], gd['ox']) - 0.3 * sp]:
+                rN.remove(r)
+                push('both' if abs(tU - tL) < EPS else ('U' if tU < tL else 'L'), rest_ev(r))
             same_head = len(uh) == 1 and len(dh) == 1 and uh[0] is dh[0]
             if same_head and gu['q'] == gd['q'] and gu['dot'] == gd['dot'] and abs(tU - tL) < EPS:
                 push('both', ev(uh, gu))
@@ -236,10 +274,13 @@ def assemble_with(groups, rests, s, mlen, policy):
                 for r in rN: push('L' if g['dir'] == 'up' else 'U', rest_ev(r))
                 continue
             if len(hs) >= 2:
-                if abs(tU - tL) < EPS:
+                # a chord on one stem with the voices level is both voices' notes, while the upper one has room
+                # (not while the upper voice's last note is still held over notes the lower one has moved on to)
+                full = bool(mlen) and tU > mlen - EPS and bool(U) and bool(L) and U[-1] is not L[-1] and L[-1]['_x'] > U[-1]['_x'] + 0.5 * sp
+                if abs(tU - tL) < EPS and not full:
                     push('U', ev(hs[:-1], g)); push('L', ev(hs[-1:], g))
                 else:
-                    push('L' if tU > tL else 'U', ev(hs, g))
+                    push('L' if tU > tL or full else 'U', ev(hs, g))
                 continue
             if rN:
                 r = rN[0]
@@ -300,21 +341,41 @@ def fit_rests(m):
                 l[0].update(d)
 
 
-def repair(m, mlen):
+def repair(m, mlen, sp=4.0):
     """A voice longer than the measure because of a printing slip: a dot too many, or a
-    note after a dotted one printed one value too long."""
+    note after a dotted one printed one value too long. Also a dot printed beside the
+    other voice's head where the two voices' notes stand together."""
     if not mlen: return
     lines = []
-    for st in m['staves']:
-        lines.append(st['upper'])
-        if st['lower'] != 'same': lines.append(st['lower'])
+    for k, st in enumerate(m['staves']):
+        lines.append((k, st['upper']))
+        if st['lower'] != 'same': lines.append((k, st['lower']))
     tot = lambda l: sum(ev_len(e) for e in l)
-    fine = {id(e) for l in lines if tot(l) <= mlen + EPS for e in l}
-    for l in lines:
+    # the note of the other voice on this staff standing with e, undotted, whose dot would make that voice whole
+    def partner(k, l, e, need):
+        for k2, l2 in lines:
+            if k2 != k or l2 is l or abs(mlen - tot(l2) - need) > EPS: continue
+            for f in l2:
+                if not f.get('r') and not f.get('dot') and not f.get('tup') and '_x' in f and '_x' in e and abs(f['_x'] - e['_x']) < 1.5 * sp and abs(ev_len(f) / 2 - need) < EPS:
+                    return f
+        return None
+    fine = {id(e) for _, l in lines if tot(l) <= mlen + EPS for e in l}
+    for k, l in lines:
         over = tot(l) - mlen
         if over < EPS: continue
         if any(id(e) in fine for e in l if not e.get('r')): continue
         done = False
+        # one voice a dot too long, the other one short by what that dot would add to its note there: the dot is the other's
+        for e in l:
+            if e.get('dot') != 1 or abs(ev_len(e) / 3 - over) > EPS: continue
+            f = None
+            for k2, l2 in lines:
+                if k2 == k and l2 is not l and mlen - tot(l2) > EPS:
+                    f = partner(k, l, e, mlen - tot(l2))
+                    if f: break
+            if f:
+                del e['dot']; f['dot'] = 1; done = True; break
+        if done: continue
         # dotted X then X: the second is X/2
         for i in range(len(l) - 1):
             a, b = l[i], l[i + 1]
@@ -326,6 +387,15 @@ def repair(m, mlen):
         for e in l:
             if e.get('dot') == 1 and abs(ev_len(e) / 3 - over) < EPS:
                 del e['dot']; done = True; break
+    # one dot printed for both voices' notes standing together (a unison): the short voice's note has it too
+    for k, l in lines:
+        short = mlen - tot(l)
+        if short < EPS or not any(k2 == k and l2 is not l and abs(tot(l2) - mlen) < EPS for k2, l2 in lines): continue
+        for f in l:
+            if f.get('r') or f.get('dot') or f.get('tup') or '_x' not in f or abs(ev_len(f) / 2 - short) > EPS: continue
+            # (a unison's two heads stand side by side, a head's width apart)
+            if any(k2 == k and l2 is not l and any(e.get('dot') == 1 and '_x' in e and abs(e['_x'] - f['_x']) < 2.0 * sp for e in l2) for k2, l2 in lines):
+                f['dot'] = 1; break
 
 
 def rests_for(q):
@@ -339,8 +409,8 @@ def rests_for(q):
 
 
 def pad_lead(m, sp):
-    """A voice that starts late because its first rests were left unprinted: put them back,
-    where its first note lines up with the same moment in a voice that is complete."""
+    """A voice that starts late, or stops for a while, because its rests were left unprinted: put
+    them back, where each of its notes lines up with the same moment in a voice that is complete."""
     lines = []
     for st in m['staves']:
         lines.append(st['upper'])
@@ -351,14 +421,25 @@ def pad_lead(m, sp):
     if not refs: return
     for l in lines:
         miss = M - tot(l)
-        if miss < EPS or not l or '_x' not in l[0]: continue
-        x = l[0]['_x']
-        ok = False
+        if miss < EPS or not l or any('_x' not in e for e in l): continue
         for ref in refs:
-            t = 0
+            # the moments of the complete voice, by where they stand
+            on, t = [], 0
             for e in ref:
-                if abs(e['_x'] - x) < 1.2 * sp and abs(t - miss) < EPS: ok = True
-                t += ev_len(e)
-        if not ok: continue
-        rs = rests_for(miss)
-        if rs: l[:0] = rs
+                on.append((e['_x'], t)); t += ev_len(e)
+            when, t, ok = [], 0, True
+            for e in l:
+                c = [u for x, u in on if abs(x - e['_x']) < 1.2 * sp and u > t - EPS]
+                if not c: ok = False; break
+                when.append(c[0]); t = c[0] + ev_len(e)
+            if not ok or abs(t - M) > EPS: continue
+            out, t = [], 0
+            for e, u in zip(l, when):
+                if u - t > EPS:
+                    rs = rests_for(u - t)
+                    if not rs: ok = False; break
+                    out += rs
+                out.append(e); t = u + ev_len(e)
+            if ok:
+                l[:] = out
+                break

@@ -16,10 +16,14 @@ export function evLen(e) {
   return q;
 }
 
+// Every measure length a time signature allows, in quarter notes: '3/4' -> [3]; the
+// hymnals' mixed meter ("23" over "4", 2/4 and 3/4 by turns) is written '2/4+3/4' -> [2, 3].
+export function timeLens(time) {
+  return String(time || '').split('+').map(p => /^(\d+)\s*\/\s*(\d+)$/.exec(p.trim())).filter(Boolean).map(m => +m[1] * 4 / +m[2]);
+}
 export function timeLen(time) {
-  const m = /^(\d+)\s*\/\s*(\d+)$/.exec(time || '');
-  if (!m) return null;
-  return +m[1] * 4 / +m[2];
+  const ls = timeLens(time);
+  return ls.length ? ls[0] : null;
 }
 
 export function pitchName(midi) {
@@ -98,9 +102,14 @@ export function flatten(song) {
       counts[l] = (counts[l] || 0) + 1;
     }
     const best = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
-    const q = best ? +best[0] : 4;
-    const t = Number.isInteger(q) ? `${q}/4` : `${Math.round(q * 2)}/8`;
-    out.forEach(m => { m.time = t; m.timeGuessed = true; });
+    if (best && best[1] < 0.5 * out.length) {
+      // no length most measures share: unmeasured chant, its barlines only end the lines
+      out.forEach(m => { m.timeFree = true; });
+    } else {
+      const q = best ? +best[0] : 4;
+      const t = Number.isInteger(q) ? `${q}/4` : `${Math.round(q * 2)}/8`;
+      out.forEach(m => { m.time = t; m.timeGuessed = true; });
+    }
   }
   return out;
 }
@@ -158,10 +167,43 @@ function measurePitches(m, carry) {
   return res;
 }
 
+// Unmeasured singing (psalm verses, the masses' chant): barlines only end its phrases, so a
+// "measure" there holds a whole line. Such a measure has every voice of one length, longer than
+// the time signature allows, and is either at least twice that long, or one of many like it:
+// most of its section (to a double bar or a change of time) or two more within three measures.
+// It is marked m.free and not held to the time signature.
+function markFreeMeter(measures) {
+  const over = measures.map(m => {
+    const lens = timeLens(m.time);
+    const tots = m.info.flatMap(st => ['upper', 'lower'].filter(w => st[w].length).map(w => st[w].total));
+    if (!lens.length || !tots.length) return 0;
+    const max = Math.max(...tots);
+    if (tots.some(t => Math.abs(t - max) > 1e-6)) return 0;
+    const r = max / Math.max(...lens);
+    return r > 1 + 1e-6 ? r : 0;
+  });
+  const sections = [];
+  let cur = [];
+  measures.forEach((m, i) => {
+    if (cur.length && (m.raw.time || m.time !== measures[i - 1].time)) { sections.push(cur); cur = []; }
+    cur.push(i);
+    if (m.bars.end) { sections.push(cur); cur = []; }
+  });
+  if (cur.length) sections.push(cur);
+  for (const sec of sections) {
+    const n = sec.filter(i => over[i]).length;
+    const most = n >= 3 && n >= 0.4 * sec.length;
+    for (const i of sec) {
+      if (!over[i]) continue;
+      const near = over.slice(Math.max(0, i - 3), i + 4).filter(Boolean).length - 1;
+      if (most || over[i] >= 2 - 1e-6 || near >= 2) measures[i].free = true;
+    }
+  }
+}
+
 // Checks one measure. Returns human-readable problems (Vietnamese).
 function checkMeasure(m, info, idx, all) {
   const problems = [];
-  const expected = timeLen(m.time);
   const totals = [];
   info.forEach((st, k) => {
     for (const which of ['upper', 'lower']) {
@@ -171,16 +213,23 @@ function checkMeasure(m, info, idx, all) {
   });
   if (!totals.length) { problems.push('Ô nhịp trống'); return problems; }
   const max = Math.max(...totals.map(t => t.total));
+  // the length to hold the measure to: the one it has if the time signature allows it, else the
+  // longest allowed when it is over, else the nearest allowed above it
+  const lens = timeLens(m.time);
+  const expected = !lens.length ? null : lens.find(l => Math.abs(l - max) < 1e-6) ??
+    (max > Math.max(...lens) ? Math.max(...lens) : Math.min(...lens.filter(l => l > max)));
   const lbl = (t) => `khuông ${t.k + 1} ${t.which === 'upper' ? 'bè trên' : 'bè dưới'}`;
   for (const t of totals) {
     if (Math.abs(t.total - max) > 1e-6) problems.push(`${lbl(t)} dài ${fmtBeats(t.total)}, các bè khác ${fmtBeats(max)}`);
   }
-  if (expected) {
+  if (expected && !m.free) {
     if (max > expected + 1e-6) problems.push(`Dư nhịp: ${fmtBeats(max)} trong khi nhịp ${m.time} là ${fmtBeats(expected)}`);
     else if (max < expected - 1e-6) {
       const first = idx === 0, last = idx === all.length - 1;
       const prev = all[idx - 1], next = all[idx + 1];
       const boundary = first || last || m.bars.end || m.bars.repeatEnd || m.bars.repeatStart || m.text ||
+        // the refrain ("ĐK:") starting with a pickup, or the verse before it ending on part of a measure
+        m.raw.refrain || (next && next.raw.refrain) ||
         (prev && (prev.bars.end || prev.bars.repeatEnd)) || (next && (next.bars.repeatStart || next.bars.volta !== m.bars.volta)) ||
         // a section ending on part of a measure, with the next one starting on the rest of it
         [prev, next].some(o => o && o.len < expected - 1e-6 && Math.abs(o.len + max - expected) < 1e-6);
@@ -236,6 +285,7 @@ export function buildScore(song, opts = {}) {
     m.len = Math.max(0, ...m.info.flatMap(st => [st.upper.total || 0, st.lower.total || 0]));
     if (!m.len) m.len = timeLen(m.time) || 2;
   });
+  markFreeMeter(measures);
   measures.forEach((m, idx) => { m.problems = checkMeasure(m, m.info, idx, measures); });
 
   // unused / unknown heads
@@ -285,7 +335,7 @@ export function buildScore(song, opts = {}) {
     return { name: p.name, index: pIdx, notes };
   });
 
-  const timeSig = measures.find(m => m.time)?.time || '4/4';
+  const timeSig = measures.find(m => m.time)?.time || (measures[0]?.timeFree ? 'tự do' : '4/4');
   return { measures, timeline, total, parts, issues, timeSig, timeGuessed: !!measures[0]?.timeGuessed };
 }
 

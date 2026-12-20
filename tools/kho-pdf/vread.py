@@ -170,14 +170,23 @@ def read_page(doc, pno, warn=None):
             if not s: continue
             x0 = g['x']; x1 = g['x'] + wd * s['sp'] * rel / 3.98
             heads.append(dict(x0=x0, x1=x1, x=(x0 + x1) / 2, y=g['y'], kind=kind, staff=s['i'], glyph=k))
-        elif k in RESTS and rel >= 3.2:
+        elif k in (('Std', 'q'), ('Std', 'Q')) and rel >= 3.2:
+            # a whole quarter note in one glyph, head and stem (stem up for q, down for Q)
+            s = staff_of(g['y'], g['x'])
+            if not s: continue
+            x0 = g['x']; x1 = g['x'] + 1.34 * s['sp'] * rel / 3.98
+            heads.append(dict(x0=x0, x1=x1, x=(x0 + x1) / 2, y=g['y'], kind='f', staff=s['i'], glyph=('Std', 'œ')))
+            sx = x1 - 0.1 if g['c'] == 'q' else x0 + 0.1
+            ya, yb = (g['y'] - 3.5 * s['sp'], g['y'] - 0.3) if g['c'] == 'q' else (g['y'] + 0.3, g['y'] + 3.5 * s['sp'])
+            stems.append(dict(x0=sx, x1=sx, y0=ya, y1=yb, x=sx, ya=ya, yb=yb, w=0.36))
+        elif k in RESTS and rel >= 2.9:   # a few 16th rests are printed at 3/4 size: still rests
             s = staff_of(g['y'], g['x'])
             if s: rests.append(dict(x=(g['x0'] + g['x1']) / 2, gx=g['x'], y=g['y'], q=RESTS[k], staff=s['i'], x1=g['x1']))
         elif k in FLAGS:
             flags.append(dict(x=g['x'], y=g['y'], n=FLAGS[k][0], dir=FLAGS[k][1], small=rel < 3.2))
         elif k in ACCS and rel >= 3.2:
             accs.append(dict(x=g['x'], x1=g['x1'], y=g['y'], a=ACCS[k]))
-        elif k == ('Std', '.') and rel >= 3.2:
+        elif k in (('Std', '.'), ('SpecialStd', '™')) and rel >= 3.2:   # one page prints its dots from the Special font
             dots.append(dict(x=g['x'], y=g['y']))
         elif k in CLEFS and rel >= 3.2:
             clefs.append(dict(x=g['x'], y=g['y'], c=CLEFS[k]))
@@ -547,10 +556,22 @@ def read_page(doc, pno, warn=None):
         times = []
         for d in ds:
             if d['c'] in 'cC':
-                times.append((d['x'], '4/4' if d['c'] == 'c' else '2/2')); continue
-            if d['y'] < mid:
-                bot = [e for e in ds if e is not d and abs(e['x'] - d['x']) < 1.2 and e['y'] > mid]
-                if bot: times.append((d['x'], f"{d['c']}/{bot[0]['c']}"))
+                times.append((d['x'], '4/4' if d['c'] == 'c' else '2/2'))
+        # digits side by side make one number; "23" over "4" is the hymnals' mixed meter: 2/4 and 3/4 by turns
+        def runs(L):
+            out = []
+            for d in sorted(L, key=lambda d: d['x']):
+                if out and d['x'] - out[-1][-1]['x'] < 2.2 * s['sp']: out[-1].append(d)
+                else: out.append([d])
+            return out
+        tops = runs([d for d in ds if d['c'].isdigit() and d['y'] < mid])
+        bots = runs([d for d in ds if d['c'].isdigit() and d['y'] > mid])
+        for t in tops:
+            b = [c for c in bots if min(e['x'] for e in c) < t[-1]['x'] + s['sp'] and max(e['x'] for e in c) > t[0]['x'] - s['sp']]
+            if not b: continue
+            num, den = ''.join(d['c'] for d in t), ''.join(d['c'] for d in b[0])
+            if len(t) > 1 and int(num) > 16: times.append((t[0]['x'], '+'.join(f'{c}/{den}' for c in num)))
+            else: times.append((t[0]['x'], f'{num}/{den}'))
         staffinfo[s['i']] = dict(clef=clef, key=key, times=sorted(times))
 
     # ---- note groups (a stem with its heads) and stemless heads
@@ -558,6 +579,15 @@ def read_page(doc, pno, warn=None):
     for st in stems:
         hs = sorted(st['heads'], key=lambda h: h['y'])
         kinds = {h['kind'] for h in hs}
+        # two voices' stems the same way on one line, read as one: a hollow head and a filled one
+        # can't share a stem, so the hollow heads are a half note of their own
+        hh = [h for h in hs if h['kind'] == 'h']; ff = [h for h in hs if h['kind'] == 'f']
+        if hh and ff and len(hh) + len(ff) == len(hs) and (max(h['y'] for h in hh) < min(h['y'] for h in ff) or min(h['y'] for h in hh) > max(h['y'] for h in ff)):
+            n = max(st['beams'], st['flags'])
+            groups.append(dict(heads=ff, dir=st['dir'], x=st['x'], staff=ff[0]['staff'], q=1.0 / (2 ** n), dot=max(h['dots'] for h in ff), stem=st))
+            groups.append(dict(heads=hh, dir=st['dir'], x=st['x'], staff=hh[0]['staff'], q=2.0, dot=max(h['dots'] for h in hh), stem=st))
+            warn.append(f'p{pno}: hollow and filled heads on one stem at {st["x"]:.1f}: split')
+            continue
         if 'h' in kinds: q = 2.0
         else:
             n = max(st['beams'], st['flags'])
@@ -621,12 +651,21 @@ def read_page(doc, pno, warn=None):
             span = (max(v['x'] for v in hl), min(v['x'] for v in hr))
         members = None
         if span is None:
-            # the beam nearest the number
-            onstaff = {bi for g in groups if g['staff'] == s['i'] and g['stem'] is not None for bi in g['stem']['beamed']}
-            bb = [(abs(beam_y(b, t['x']) - t['y']), bi) for bi, b in enumerate(beams) if bi in onstaff and b['xl'] - 1 <= t['x'] <= b['xr'] + 1 and abs(beam_y(b, t['x']) - t['y']) < 9 * sp]
+            # the beam nearest the number, on whichever staff it is: a number between two staves can
+            # be nearer the other staff's lines and still belong to this one's notes hanging below it.
+            # A beam whose notes are already a tuplet is spoken for.
+            bb = []
+            for bi, b in enumerate(beams):
+                if not (b['xl'] - 1 <= t['x'] <= b['xr'] + 1): continue
+                d = abs(beam_y(b, t['x']) - t['y'])
+                if d >= 9 * sp: continue
+                mem = [g for g in groups if g['stem'] is not None and bi in g['stem']['beamed']]
+                if not mem or all(g.get('tup') for g in mem): continue
+                bb.append((d, bi, mem))
             if bb:
-                bi = min(bb)[1]
-                members = [g for g in groups if g['staff'] == s['i'] and g['stem'] is not None and bi in g['stem']['beamed']]
+                _, bi, mem = min(bb, key=lambda z: z[0])
+                s = next(x for x in S if x['i'] == mem[0]['staff'])
+                members = [g for g in mem if g['staff'] == s['i']]
                 if members:
                     span = (min(g['stem']['x'] for g in members), max(g['stem']['x'] for g in members))
         if span is None:
@@ -667,6 +706,18 @@ def read_page(doc, pno, warn=None):
                 mark(hit, n); done = True
                 if len(want) == 3: break
         if not done: warn.append(f'p{pno}: tuplet {n} not placed at {t["x"]:.1f},{t["y"]:.1f}' + (f' span={span} members={len(members) if members is not None else None} pool={[(round(g["x"],1), g["dir"], g["q"]) for g in pool]}' if DEBUG else ''))
+
+    # a beam of the other voice under the same notes as a tuplet, printed without its own number
+    for bi in range(len(beams)):
+        mem = sorted([g for g in groups if g['stem'] is not None and bi in g['stem']['beamed']], key=lambda g: g['x'])
+        if len(mem) < 2 or any(g.get('tup') for g in mem) or len({g['staff'] for g in mem}) > 1: continue
+        if mem[0]['dir'] not in ('up', 'down') or any(g['dir'] != mem[0]['dir'] for g in mem): continue
+        oth = sorted([g for g in groups if g.get('tup') and g['staff'] == mem[0]['staff'] and g['dir'] in ('up', 'down') and g['dir'] != mem[0]['dir']
+                      and mem[0]['x'] - 2.5 * sp <= g['x'] <= mem[-1]['x'] + 2.5 * sp], key=lambda g: g['x'])
+        if len(oth) != len(mem) or len({tuple(g['tup']) for g in oth}) != 1: continue
+        if any(abs(a['x'] - b['x']) > 2.5 * sp for a, b in zip(mem, oth)): continue
+        n = oth[0]['tup'][0]
+        if abs(units(mem, n) - n) < EPS: mark(mem, n)
 
     # ---- ties: curves from a head to a head of the same pitch, or to the end of the line
     def curve_ends(c):
